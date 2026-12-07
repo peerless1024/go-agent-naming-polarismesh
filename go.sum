@@ -127,8 +127,8 @@ github.com/pierrec/lz4/v4 v4.1.21/go.mod h1:gZWDp/Ze/IJXGXf23ltt2EXimqmTUXEy0GFu
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/polarismesh/polaris-go v1.7.3-0.20261118135400-4fe9e1e0aca7 h1:TIJgJ6vSreYNBvxzbP+HhVUgdShz5o+Rpr6QUTkUpmo=
-github.com/polarismesh/polaris-go v1.7.3-0.20261118135400-4fe9e1e0aca7/go.mod h1:rVg68XqVAAHl54sQaYq813mSbahLSgUcaMC639hwdNs=
+github.com/polarismesh/polaris-go v1.8.0 h1:iEM+vVJaLK6OlJRmT+/y6EsDoDhmjGdB0CcDIdO8C/c=
+github.com/polarismesh/polaris-go v1.8.0/go.mod h1:rVg68XqVAAHl54sQaYq813mSbahLSgUcaMC639hwdNs=
 github.com/polarismesh/specification v1.9.0-RC1 h1:N2vJpIgINUlYKdk3Qis3w1Mi+aXkdlUyyJaS+gcl5MU=
 github.com/polarismesh/specification v1.9.0-RC1/go.mod h1:Gb9OLXOELG4VwhxPh4DK6C0C3Z7FFYCmVkTW/d6+kvM=
 github.com/prometheus/client_golang v1.17.0 h1:rl2sfwZMtSthVU752MqfjQozy7blglC+1SOtjMAMh+Q=
@@ -264,7 +264,7 @@ trpc.group/trpc-go/trpc-go v1.1.0 h1:6sNf1LajYFX2OyqvBwcBUt495dQwbf5hqBBP2ehz7j0
 trpc.group/trpc-go/trpc-go v1.1.0/go.mod h1:Od1rMygUFVl2BhcGhqbAFbdlFs2HK0ghCGYThRg3y4E=
 trpc.group/trpc-go/trpc-mcp-go v0.0.17 h1:P85CAz8qOgtxftfPW1Lp1WXQ/JpXCZiRhAAEcy2P/M8=
 trpc.group/trpc-go/trpc-mcp-go v0.0.17/go.mod h1:OT6rLglkdaQ17D2T1Y87Y/ckItzdsEldDbw7dHAbGEA=
-trpc.group/trpc-go/trpc-naming-polarismesh v1.0.1-0.20261119025216-6b54006e7aff h1:eu8EX9R89mWmwc+CWHCZ16GBQ/MPq5sdEa76amG6gAE=
-trpc.group/trpc-go/trpc-naming-polarismesh v1.0.1-0.20261119025216-6b54006e7aff/go.mod h1:dOYtKSHQiv0hQQv+tQOAViiPOJcJEq2QQgvGpD7Wty8=
+trpc.group/trpc-go/trpc-naming-polarismesh v1.1.0 h1:BnaJSDAspC3VxEddfMYJq4wBS4isavATQmNNigNL728=
+trpc.group/trpc-go/trpc-naming-polarismesh v1.1.0/go.mod h1:Mvl8teQlJc2o0wEwFm1oP+JRr87hp7Hx/5KhNwSZLfI=
 trpc.group/trpc/trpc-protocol/pb/go/trpc v1.0.0 h1:rMtHYzI0ElMJRxHtT5cD99SigFE6XzKK4PFtjcwokI0=
 trpc.group/trpc/trpc-protocol/pb/go/trpc v1.0.0/go.mod h1:K+a1K/Gnlcg9BFHWx30vLBIEDhxODhl25gi1JjA54CQ=
