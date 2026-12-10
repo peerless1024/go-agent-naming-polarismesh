@@ -38,6 +38,8 @@ build: clean-bin
 		-trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/skill.test" ./integration/skill
 	cd "$(ROOT_DIR)" && $(BUILD_ENV) $(GO) test -c -mod=readonly -tags=integration \
 		-trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/a2a-agentcard.test" ./integration/a2a-agentcard
+	cd "$(ROOT_DIR)" && $(BUILD_ENV) $(GO) test -c -mod=readonly \
+		-trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/monitoring.test" ./integration/monitoring
 	cd "$(ROOT_DIR)" && $(BUILD_ENV) $(GO) test -c -mod=readonly -tags=integration \
 		-trimpath -ldflags="$(LDFLAGS)" -o "$(BIN_DIR)/harness.test" ./integration/internal/harness
 	cd "$(ROOT_DIR)" && $(BUILD_ENV) $(GO) build -mod=readonly \

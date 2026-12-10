@@ -52,3 +52,9 @@ type ContextInstanceLister interface {
 		ctx context.Context, req *api.GetInstancesRequest,
 	) (*model.InstancesResponse, error)
 }
+
+// CallResultReporter accepts completed calls for SDK aggregation. It must
+// return promptly, support concurrent calls, and not panic.
+type CallResultReporter interface {
+	UpdateServiceCallResult(*api.ServiceCallResult) error
+}

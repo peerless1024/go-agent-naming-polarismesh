@@ -13,6 +13,7 @@ Agent Skill 如何组合使用，而不是用确定性桩替代 Agent。
 | [skill](./skill) | 向北极星发布 Skill；LLM Agent 安装后用 `skill_load` 加载，并通过 A2A 提供服务 | 需要 |
 | [a2a-agentcard](./a2a-agentcard) | 已注册 Agent A 调用两个不同版本的已注册 Agent B，不需要 LLM | 不需要 |
 | [a2a-auto-discovery](./a2a-auto-discovery) | LLM 协调者搜索 Agent 目录并调用选中的 A2A Agent | 需要 |
+| [monitoring](./monitoring/README.zh_CN.md) | 主调端 A2A、MCP 调用监控，支持 Pull 和 Push 两套配置 | 不需要 |
 
 `a2a-agentcard` 的 Provider 默认验证北极星 AI 注册中心的 AgentCard
 多协议增强场景；显式设置 `-role agent-a|agent-b` 才进入多版本调用流程。
@@ -71,7 +72,8 @@ go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
 
 ## 清理
 
-每个示例目录都有 `cleanup.sh`。`--dry-run` 只预览配置的远端资源范围，不写入；
+提供端示例目录都有 `cleanup.sh`，监控主调端不注册资源。
+`--dry-run` 只预览配置的远端资源范围，不写入；
 `--delete-service` 删除示例创建的服务，Skill 示例还会删除已发布 Skill；
 `--force` 跳过确认提示。
 
@@ -100,4 +102,5 @@ go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
 [`integration/`](../integration) 提供 A2A、MCP、Skill 以及保留的
 `a2a-agentcard` 链路的真实服务自动验证。测试使用确定性或脚本化模型，
 因此不需要 LLM key。运行方式见
-[集成测试说明](../integration/README.zh_CN.md)。
+[集成测试说明](../integration/README.zh_CN.md)。两种监控模式的本地自动验证见
+[监控测试](../integration/monitoring/test.zh_CN.md)。

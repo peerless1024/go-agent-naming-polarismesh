@@ -129,7 +129,13 @@ func (h *boundedHTTPHandler) Handle(
 		return nil, errors.New("MCP HTTP client is required")
 	}
 	bounded := h.client(client)
-	return bounded.Do(request.WithContext(ctx))
+	observation, _ := ctx.Value(toolCallObservationKey{}).(*toolCallHTTPObservation)
+	observe := observation != nil && isToolCallPOST(request)
+	response, err := bounded.Do(request.WithContext(ctx))
+	if observe {
+		observation.record(response, err)
+	}
+	return response, err
 }
 
 func (h *boundedHTTPHandler) client(client *http.Client) *http.Client {

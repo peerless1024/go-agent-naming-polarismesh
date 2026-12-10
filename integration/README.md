@@ -2,9 +2,9 @@ English | [Chinese](README.zh_CN.md)
 
 # Integration Tests
 
-This directory contains real-service checks for the AI Registry paths used by
-the examples. The tests are guarded by the `integration` build tag, so normal
-`go test ./...` stays offline and does not require Polaris.
+The remote AI Registry suites use the `integration` build tag. The monitoring
+suite runs on loopback and is included in normal `go test ./...` without a
+remote Polaris deployment.
 
 | Suite | Real dependencies | Assertions |
 | --- | --- | --- |
@@ -13,6 +13,7 @@ the examples. The tests are guarded by the `integration` build tag, so normal
 | [mcp](./mcp) | Polaris, loopback MCP | MCP metadata, Service Contract, discovery, Pool tool call |
 | [skill](./skill) | Polaris Skill data plane, loopback A2A | Publish, install, repository assembly, `skill_load` model injection |
 | [a2a-agentcard](./a2a-agentcard) | Polaris, loopback A2A | Registered Agent A calls two versioned Agent B instances; the provider's default mode validates the Polaris AI Registry AgentCard 1.0/0.3 multi-protocol enhancement |
+| [monitoring](./monitoring) | Loopback fixtures only | Pull metric accuracy and successful Push delivery for A2A and MCP calls |
 
 ## Case Documentation
 
@@ -23,6 +24,7 @@ and verification method:
 - [mcp/test.md](./mcp/test.md)
 - [skill/test.md](./skill/test.md)
 - [a2a-agentcard/test.md](./a2a-agentcard/test.md)
+- [monitoring/test.md](./monitoring/test.md)
 
 The A2A, A2A AgentCard, and Skill suites use deterministic or scripted
 models, not an external LLM. The MCP suite calls the MCP tool directly through
@@ -31,7 +33,7 @@ the adapter Pool. No LLM API key is required.
 ## Requirements
 
 - Go 1.21+ on the machine that builds and packages the tests.
-- A reachable Polaris deployment.
+- A reachable Polaris deployment for the remote suites.
 - Discovery gRPC, Console HTTP, and Skill gRPC endpoints.
 - Permission to create services, instances, and Skills in a non-`default`
   namespace.
@@ -60,6 +62,12 @@ enables authentication. `POLARIS_CONSOLE_TOKEN` and `POLARIS_SERVICE_TOKEN`
 are optional overrides and fall back to `POLARIS_TOKEN`.
 
 ## Run
+
+Run the local monitoring suite without a server:
+
+```bash
+go test -race -count=1 -v ./integration/monitoring
+```
 
 Build every integration suite and AgentCard example before running:
 

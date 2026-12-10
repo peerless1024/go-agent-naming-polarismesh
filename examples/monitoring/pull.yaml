@@ -1,0 +1,14 @@
+global:
+  serverConnector:
+    addresses:
+      - "${POLARIS_SERVER}:8091"
+    token: "${POLARIS_TOKEN}"
+  statReporter:
+    enable: true
+    chain: [prometheus]
+    plugin:
+      prometheus:
+        type: pull
+        metricHost: 127.0.0.1
+        metricPort: "28081"
+        interval: 15s

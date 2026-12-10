@@ -55,7 +55,7 @@ jobs:
           go build -tags=polaris_agent_discovery \
             -o "${RUNNER_TEMP}/downstream-consumer-agent-discovery" .
 
-      - name: Run unit tests with race detector and coverage
+      - name: Run unit and local integration tests with race detector and coverage
         run: |
           go test -race -count=1 -timeout=15m \
             -covermode=atomic \

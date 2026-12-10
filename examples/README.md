@@ -14,6 +14,7 @@ Agent with a deterministic stub.
 | [skill](./skill) | Publish a Skill to Polaris; an LLM Agent installs it, loads it with `skill_load`, and serves A2A | Yes |
 | [a2a-agentcard](./a2a-agentcard) | Registered Agent A calls two live versions of registered Agent B without an LLM | No |
 | [a2a-auto-discovery](./a2a-auto-discovery) | An LLM coordinator searches the Agent catalog and invokes a selected A2A Agent | Yes |
+| [monitoring](./monitoring) | A2A and MCP call metrics on the caller, with Pull and Push configurations | No |
 
 The `a2a-agentcard` provider defaults to the Polaris AI Registry AgentCard
 multi-protocol enhancement; explicit `-role agent-a|agent-b` selects the
@@ -75,7 +76,8 @@ go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
 
 ## Cleanup
 
-Each example directory has a `cleanup.sh`. `--dry-run` previews the configured
+Each provider example directory has a `cleanup.sh`. The monitoring caller
+does not register resources. `--dry-run` previews the configured
 remote scope without writing. `--delete-service` removes the example's services
 and, for the Skill example, the published Skill. `--force` skips the
 confirmation prompt.
@@ -107,4 +109,5 @@ writes.
 [`integration/`](../integration) contains automated real-service checks for
 the three protocols and the retained `a2a-agentcard` flow. They use
 deterministic or scripted models, so they do not need an LLM key. See the
-[integration guide](../integration/README.md).
+[integration guide](../integration/README.md). The local
+[monitoring tests](../integration/monitoring/test.md) exercise both reporting modes.

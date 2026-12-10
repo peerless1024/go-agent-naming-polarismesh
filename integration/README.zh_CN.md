@@ -2,8 +2,8 @@
 
 # 集成测试
 
-本目录验证示例使用的 AI Registry 链路，并通过 `integration` build tag
-与普通 `go test ./...` 隔离。默认测试不依赖北极星。
+远端 AI Registry 套件通过 `integration` build tag 与普通
+`go test ./...` 隔离。监控套件走本地回环，包含在默认测试中，不依赖远端北极星。
 
 | 套件 | 真实依赖 | 断言 |
 | --- | --- | --- |
@@ -12,6 +12,7 @@
 | [mcp](./mcp) | 北极星、loopback MCP | MCP metadata、Service Contract、发现、Pool 工具调用 |
 | [skill](./skill) | 北极星 Skill 数据面、loopback A2A | 发布、安装、Repository、`skill_load` 注入模型请求 |
 | [a2a-agentcard](./a2a-agentcard) | 北极星、loopback A2A | 已注册 Agent A 调用两个版本的 Agent B；Provider 默认模式验证北极星 AI 注册中心的 AgentCard 1.0/0.3 多协议增强 |
+| [monitoring](./monitoring) | 仅回环测试服务 | A2A、MCP 的 Pull 数值准确性和 Push 推送成功 |
 
 ## 用例文档
 
@@ -21,6 +22,7 @@
 - [mcp/test.zh_CN.md](./mcp/test.zh_CN.md)
 - [skill/test.zh_CN.md](./skill/test.zh_CN.md)
 - [a2a-agentcard/test.zh_CN.md](./a2a-agentcard/test.zh_CN.md)
+- [monitoring/test.zh_CN.md](./monitoring/test.zh_CN.md)
 
 `a2a`、`a2a-agentcard` 和 `skill` 使用确定性或脚本化模型，不需要外部
 LLM；`mcp` 直接通过适配层 Pool 调用 MCP 工具。因此整套测试不需要 LLM API key。
@@ -28,7 +30,7 @@ LLM；`mcp` 直接通过适配层 Pool 调用 MCP 工具。因此整套测试不
 ## 前置条件
 
 - 编译和打包测试的机器需要 Go 1.21 或更新版本。
-- 可访问的北极星环境。
+- 远端套件需要可访问的北极星环境。
 - Discovery gRPC、Console HTTP 和 Skill gRPC 均可用。
 - 允许在非 `default` namespace 创建服务、实例和 Skill。
 - 真实 Agent 自动搜索运行器要求服务端支持
@@ -55,6 +57,12 @@ LLM；`mcp` 直接通过适配层 Pool 调用 MCP 工具。因此整套测试不
 `POLARIS_SERVICE_TOKEN` 是可选覆盖项，未设置时回退到 `POLARIS_TOKEN`。
 
 ## 运行
+
+没有外部服务时也可单独验证监控：
+
+```bash
+go test -race -count=1 -v ./integration/monitoring
+```
 
 运行前先构建全部 integration 套件和 AgentCard example：
 

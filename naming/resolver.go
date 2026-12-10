@@ -66,6 +66,7 @@ type ResolvedAgent struct {
 	ProtocolBinding string
 	ProtocolVersion string
 	Tenant          string
+	instance        model.Instance
 }
 
 // Resolver discovers healthy A2A instances from Polaris.
@@ -74,6 +75,7 @@ type Resolver struct {
 	service         string
 	timeout         time.Duration
 	lister          InstanceLister
+	reporter        CallResultReporter
 	protocolBinding string
 	expectedName    string
 	rejectProtected bool
@@ -104,6 +106,9 @@ type ResolverOptions struct {
 	RequireInstanceOrigin bool
 	// MaxHops tightens the inbound budget for known-service delegation.
 	MaxHops int
+	// Reporter defaults to Lister if it also implements CallResultReporter.
+	// If set, the resolver owns the A2A client completion callback.
+	Reporter CallResultReporter
 }
 
 type resolverCaller struct {
@@ -126,11 +131,16 @@ func NewResolver(options ResolverOptions) *Resolver {
 	if options.Timeout <= 0 {
 		options.Timeout = 5 * time.Second
 	}
+	reporter := options.Reporter
+	if reporter == nil {
+		reporter, _ = options.Lister.(CallResultReporter)
+	}
 	return &Resolver{
 		namespace:       options.Namespace,
 		service:         options.Service,
 		timeout:         options.Timeout,
 		lister:          options.Lister,
+		reporter:        reporter,
 		protocolBinding: options.ProtocolBinding,
 		expectedName:    options.ExpectedAgentName,
 		rejectProtected: options.RejectPushEmptyProtection,
@@ -676,6 +686,14 @@ func (r *Resolver) buildRemoteAgentForResolved(
 			a2aclient.WithHTTPReqHandler(delegatedRemoteHTTPHandler{}),
 		))
 	}
+	if reporter := r.reporter; reporter != nil {
+		instance := resolved.instance
+		buildOptions = append(buildOptions, a2aagent.WithA2AClientExtraOptions(
+			a2aclient.WithCallCompletionCallback(func(_ context.Context, call a2aclient.CallCompletion) {
+				reportA2ACall(reporter, instance, call)
+			}),
+		))
+	}
 	remote, err := a2aagent.New(buildOptions...)
 	if err != nil {
 		return nil, adaptererrors.WrapError("create A2A client", err)
@@ -828,7 +846,8 @@ func (r *Resolver) resolvedKeyIsCurrentLocked(
 func resolvedAgentKey(resolved ResolvedAgent) (string, error) {
 	return resolved.InstanceID + "\n" + resolved.Endpoint + "\n" +
 		resolved.CardJSON + "\n" + resolved.ProtocolBinding + "\n" +
-		resolved.ProtocolVersion + "\n" + resolved.Tenant, nil
+		resolved.ProtocolVersion + "\n" + resolved.Tenant + "\n" +
+		fmt.Sprint(resolved.instance.GetPort()) + "\n" + resolved.instance.GetLogicSet(), nil
 }
 
 func resolveInstance(instance model.Instance, protocolBinding string) (*ResolvedAgent, error) {
@@ -873,6 +892,7 @@ func resolveInstance(instance model.Instance, protocolBinding string) (*Resolved
 		ProtocolBinding: item.ProtocolBinding,
 		ProtocolVersion: item.ProtocolVersion,
 		Tenant:          strings.TrimSpace(item.Tenant),
+		instance:        instance,
 	}, nil
 }
 

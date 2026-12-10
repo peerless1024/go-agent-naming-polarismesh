@@ -2,12 +2,16 @@ module trpc.group/trpc-go/trpc-agent-naming-polarismesh
 
 go 1.21
 
+replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261210064454-524cc63809c8
+
 require (
 	github.com/google/uuid v1.6.0
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df
 	github.com/polarismesh/specification v1.9.0-RC1
+	github.com/prometheus/common v0.44.0
 	github.com/stretchr/testify v1.12.1
+	google.golang.org/grpc v1.67.0
 	google.golang.org/protobuf v1.36.5
 	trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20260813112030-aed2c1f02f9c
 	trpc.group/trpc-go/trpc-agent-go v1.13.0
@@ -21,7 +25,6 @@ require (
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/openai/openai-go v1.12.0 // indirect
 	github.com/panjf2000/ants/v2 v2.10.0 // indirect
-	google.golang.org/grpc v1.67.0
 )
 
 require (
@@ -56,7 +59,6 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/client_golang v1.17.0 // indirect
 	github.com/prometheus/client_model v0.4.1-0.20230718164431-9a2bf3000d16 // indirect
-	github.com/prometheus/common v0.44.0 // indirect
 	github.com/prometheus/procfs v0.11.1 // indirect
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
 	github.com/tidwall/gjson v1.14.4 // indirect

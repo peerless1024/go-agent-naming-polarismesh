@@ -255,9 +255,11 @@ func TestPoolCallToolTimeoutUnblocksClose(t *testing.T) {
 		started:       make(chan struct{}),
 		release:       make(chan struct{}),
 	}
+	reporter := &callResultReporter{}
 	pool, err := NewPool(PoolConfig{
 		Config:   config,
 		Consumer: &listerSequence{responses: []*model.InstancesResponse{testutil.InstancesResponse(mcpInstance())}},
+		Reporter: reporter,
 		ClientFactory: func(context.Context, Config, string) (trpcmcp.Connector, error) {
 			return connector, nil
 		},
@@ -278,6 +280,8 @@ func TestPoolCallToolTimeoutUnblocksClose(t *testing.T) {
 	select {
 	case err := <-callDone:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotNil(t, reporter.report)
+		require.Equal(t, model.RetTimeout, reporter.report.RetStatus)
 	case <-time.After(150 * time.Millisecond):
 		close(connector.release)
 		<-callDone

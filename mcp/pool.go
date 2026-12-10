@@ -37,6 +37,11 @@ type PoolConfig struct {
 	Consumer        InstanceLister
 	Reporter        api.ConsumerAPI
 	RefreshInterval time.Duration
+	// OnCallCompletion receives the tool, endpoint, and final HTTP status for
+	// each call with a selected instance. It runs inline and must return
+	// promptly, support concurrent calls, and not panic. Set Reporter to also
+	// submit SDK call statistics.
+	OnCallCompletion func(context.Context, ToolCallCompletion)
 	// ClientFactory returns an owned, initialized connector. Custom connectors
 	// must honor request contexts and synchronize their background callbacks.
 	ClientFactory func(context.Context, Config, string) (trpcmcp.Connector, error)
@@ -235,27 +240,26 @@ func (p *Pool) CallTool(
 	p.mu.RUnlock()
 	callCtx, cancel := context.WithTimeout(ctx, p.config.Timeout)
 	defer cancel()
+	var observation *toolCallHTTPObservation
+	if p.config.Reporter != nil || p.config.OnCallCompletion != nil {
+		observation = &toolCallHTTPObservation{}
+		callCtx = context.WithValue(callCtx, toolCallObservationKey{}, observation)
+	}
 	start := time.Now()
 	result, callErr := entry.client.CallTool(callCtx, request)
+	completedAt := time.Now()
 	entry.release()
-	if p.config.Reporter != nil {
-		retCode := int32(0)
-		status := model.RetSuccess
-		if callErr != nil || result != nil && result.IsError {
-			retCode = -1
-			status = model.RetFail
-		}
-		delay := time.Since(start)
-		report := &api.ServiceCallResult{ServiceCallResult: model.ServiceCallResult{
-			CalledInstance: entry.instance,
-			Method:         trpcmcp.MethodToolsCall,
-			RetStatus:      status,
-			RetCode:        &retCode,
-			Delay:          &delay,
-			Timestamp:      start,
-			InstanceType:   model.InstanceTypeMCP,
-		}}
-		_ = p.config.Reporter.UpdateServiceCallResult(report)
+	if observation != nil {
+		httpStatus, transportErr := observation.result()
+		p.reportToolCall(ctx, ToolCallCompletion{
+			Instance:     entry.instance,
+			EndpointPath: entry.path,
+			ToolName:     request.Params.Name,
+			HTTPStatus:   httpStatus,
+			CompletedAt:  completedAt,
+			Duration:     completedAt.Sub(start),
+			RetStatus:    toolCallStatus(result, callErr, transportErr, httpStatus),
+		})
 	}
 	return result, callErr
 }

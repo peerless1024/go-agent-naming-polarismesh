@@ -375,6 +375,22 @@ MCP notification 名称不会截断或作为非法 InterfaceDescriptor 上报，
 Service Contract JSON 的 `notifications` 字段中；核心 request method 仍写入服务端
 interface 表。
 
+## 调用监控
+
+- **Agent 调 Agent**。Resolver 使用 `ConsumerAPI` 时，按选中的北极星实例上报
+  `SendMessage` 和 `SendStreamingMessage` 的完成结果。自定义 lister 可实现
+  `UpdateServiceCallResult`，也可通过 `ResolverOptions.Reporter` 指定上报器。
+  启用后由 Resolver 注册 A2A 完成回调。等待输入或认证、已提交及取消记为 `unknown`。
+- **Agent 调 MCP**。将 `PoolConfig.Reporter` 设为 `ConsumerAPI`。选中实例后每次
+  `CallTool` 上报一次。`PoolConfig.OnCallCompletion` 可取得 Tool 名、注册入口路径、
+  完成时间和最后一次 Tool POST 的 HTTP 状态。用自定义 handler 替换适配器 handler 时，
+  观测到的 HTTP 状态为 `0`。
+
+在北极星 SDK 配置中启用 `global.statReporter` 以导出指标。推送到 Pushgateway 时，
+将 Prometheus 上报器配置为 `push` 模式。当前 SDK 通过
+`callee_result_code` 上报 HTTP 错误码，MCP 仍使用 `callee_method=tools/call`。
+`callee_tool`、独立的 4xx/5xx 指标及新版 Pushgateway 分组依赖支持 v2 的 SDK 和网关。
+
 ## 北极星 API
 
 Runtime 使用同一个借用的 SDKContext 创建本仓库的本地 `AgentAPI` 和 `polaris-go` 的
@@ -412,10 +428,12 @@ New -> Prepare -> Serve -> 停止服务 -> Runtime.Close
 
 ## 开发
 
-Core 固定为 `polaris-go` main 快照
-`v1.7.3-0.20261118135400-4fe9e1e0aca7`，通用 naming 适配层固定为
-`trpc-naming-polarismesh v1.0.1-0.20261119025216-6b54006e7aff`。两者均使用
-可获取的模块版本，不再使用 filesystem replace。
+本功能分支在 `go.mod` 中通过远程 `replace` 固定 `trpc-a2a-go/v2` 的观测提交。
+包含观测接口的上游版本发布前，下游应用使用本分支时需在自己的 `go.mod` 或 `go.work`
+中配置相同的 `replace`。
+
+SDK 和通用 naming 适配层固定为 `polaris-go v1.8.0` 和
+`trpc-naming-polarismesh v1.1.0`，不使用本地路径 replace。
 
 ```bash
 go test -race -count=1 ./...
@@ -434,15 +452,19 @@ golangci-lint run ./...
 | [examples/mcp](examples/mcp) | MCP metadata、Service Contract、发现和工具调用 | 需要 |
 | [examples/skill](examples/skill) | Skill 发布、安装、Repository 组装和 `skill_load` | 需要 |
 | [examples/a2a-agentcard](examples/a2a-agentcard) | 已注册 Agent A 调用两个版本的 Agent B | 不需要 |
+| [examples/monitoring](examples/monitoring/README.zh_CN.md) | A2A、MCP 主调端调用监控，支持 Pull 和 Push | 不需要 |
 
 `a2a`、`mcp`、`skill` 需要一个 OpenAI 兼容的模型服务；所有示例运行时都必须
 提供北极星地址。
-每个示例都提供支持 `--dry-run`、`--force` 和 `--delete-service` 的
-`cleanup.sh`。
+提供端示例提供支持 `--dry-run`、`--force` 和 `--delete-service` 的
+`cleanup.sh`；监控主调端不注册资源。
 `a2a-agentcard` Provider 默认验证北极星 AI 注册中心的 AgentCard 1.0/0.3
 多协议增强；显式设置 `-role agent-a|agent-b` 才进入多版本调用流程。
 
 ## 完整集成测试
+
+[监控套件](integration/monitoring/test.zh_CN.md) 只使用本地回环，Pull 验证指标，
+Push 验证接收端成功接收。
 
 `integration/` 提供 A2A、MCP、Skill 以及已注册 `a2a-agentcard` 链路的
 真实服务套件。测试使用确定性或脚本化模型，不需要 LLM key。北极星地址必须
