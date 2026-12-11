@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -38,22 +39,27 @@ func TestRealClientCollectsOnlyDeclaredContractCapabilities(t *testing.T) {
 		features     int
 		fail         bool
 		missing      bool
+		missingArray bool
 	}{
 		{"tools", trpcmcp.ServerCapabilities{Tools: &trpcmcp.ToolsCapability{}},
-			[]string{trpcmcp.MethodToolsList}, []string{trpcmcp.MethodToolsList, trpcmcp.MethodToolsCall}, 1, false, false},
+			[]string{trpcmcp.MethodToolsList}, []string{trpcmcp.MethodToolsList, trpcmcp.MethodToolsCall}, 1, false, false, false},
 		{"resources", trpcmcp.ServerCapabilities{Resources: &trpcmcp.ResourcesCapability{}},
-			[]string{trpcmcp.MethodResourcesList}, []string{trpcmcp.MethodResourcesList, trpcmcp.MethodResourcesRead, trpcmcp.MethodResourcesTemplatesList}, 1, false, false},
+			[]string{trpcmcp.MethodResourcesList}, []string{trpcmcp.MethodResourcesList, trpcmcp.MethodResourcesRead, trpcmcp.MethodResourcesTemplatesList}, 1, false, false, false},
 		{"prompts", trpcmcp.ServerCapabilities{Prompts: &trpcmcp.PromptsCapability{}},
-			[]string{trpcmcp.MethodPromptsList}, []string{trpcmcp.MethodPromptsList, trpcmcp.MethodPromptsGet}, 1, false, false},
+			[]string{trpcmcp.MethodPromptsList}, []string{trpcmcp.MethodPromptsList, trpcmcp.MethodPromptsGet}, 1, false, false, false},
 		{"all", all, []string{trpcmcp.MethodToolsList, trpcmcp.MethodResourcesList, trpcmcp.MethodPromptsList},
 			[]string{trpcmcp.MethodToolsList, trpcmcp.MethodToolsCall, trpcmcp.MethodResourcesList,
 				trpcmcp.MethodResourcesRead, trpcmcp.MethodResourcesTemplatesList, trpcmcp.MethodPromptsList,
-				trpcmcp.MethodPromptsGet, "notifications/tools/list_changed"}, 3, false, false},
-		{"no capabilities", trpcmcp.ServerCapabilities{}, nil, nil, 0, false, false},
+				trpcmcp.MethodPromptsGet, "notifications/tools/list_changed"}, 3, false, false, false},
+		{"no capabilities", trpcmcp.ServerCapabilities{}, nil, nil, 0, false, false, false},
 		{"declared capability error", trpcmcp.ServerCapabilities{Tools: &trpcmcp.ToolsCapability{}},
-			[]string{trpcmcp.MethodToolsList}, nil, 0, true, false},
+			[]string{trpcmcp.MethodToolsList}, nil, 0, true, false, false},
 		{"declared capability missing", trpcmcp.ServerCapabilities{Tools: &trpcmcp.ToolsCapability{}},
-			[]string{trpcmcp.MethodToolsList}, nil, 0, true, true},
+			[]string{trpcmcp.MethodToolsList}, nil, 0, true, true, false},
+		{"resources array missing", trpcmcp.ServerCapabilities{Resources: &trpcmcp.ResourcesCapability{}},
+			[]string{trpcmcp.MethodResourcesList}, nil, 0, true, false, true},
+		{"prompts array missing", trpcmcp.ServerCapabilities{Prompts: &trpcmcp.PromptsCapability{}},
+			[]string{trpcmcp.MethodPromptsList}, nil, 0, true, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := testConfig()
@@ -92,6 +98,8 @@ func TestRealClientCollectsOnlyDeclaredContractCapabilities(t *testing.T) {
 					lists = append(lists, request.Method)
 					mu.Unlock()
 					switch {
+					case test.missingArray:
+						response["result"] = map[string]any{}
 					case test.missing:
 						response["error"] = map[string]any{"code": -32601, "message": "Method not found"}
 					case test.fail:
@@ -115,7 +123,7 @@ func TestRealClientCollectsOnlyDeclaredContractCapabilities(t *testing.T) {
 			connector, err := NewClient(context.Background(), cfg, server.URL+"/mcp")
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, connector.Close()) })
-			contract, err := CollectContract(context.Background(), connector, cfg)
+			contract, err := collectContract(context.Background(), connector, cfg, test.missingArray)
 			mu.Lock()
 			observed := append([]string(nil), lists...)
 			count := initialized
@@ -123,9 +131,12 @@ func TestRealClientCollectsOnlyDeclaredContractCapabilities(t *testing.T) {
 			require.Equal(t, test.lists, observed)
 			require.Equal(t, 1, count, "initialization must notify exactly once")
 			if test.fail {
-				if test.missing {
+				switch {
+				case test.missingArray:
+					require.ErrorContains(t, err, "catalog is missing its")
+				case test.missing:
 					require.ErrorContains(t, err, "Method not found")
-				} else {
+				default:
 					require.ErrorContains(t, err, "permission denied")
 				}
 				require.Nil(t, contract)
@@ -174,6 +185,59 @@ func (*failingCapabilityConnector) ListTools(context.Context, *trpcmcp.ListTools
 func TestDeclaredContractCapabilityErrorIsNotIgnored(t *testing.T) {
 	_, err := CollectContract(context.Background(), &failingCapabilityConnector{fakeConnector: &fakeConnector{}}, testConfig())
 	require.True(t, errors.Is(err, context.DeadlineExceeded))
+}
+
+type resourceCatalogConnector struct {
+	fakeConnector
+	pages map[trpcmcp.Cursor]*trpcmcp.ListResourcesResult
+}
+
+func (*resourceCatalogConnector) ServerCapabilities() (trpcmcp.ServerCapabilities, bool) {
+	return trpcmcp.ServerCapabilities{Resources: &trpcmcp.ResourcesCapability{}}, true
+}
+
+func (c *resourceCatalogConnector) ListResources(
+	_ context.Context, req *trpcmcp.ListResourcesRequest,
+) (*trpcmcp.ListResourcesResult, error) {
+	return c.pages[req.Params.Cursor], nil
+}
+
+func TestCollectContractDistinguishesResourceURIs(t *testing.T) {
+	const prod = "file:///prod/config.json"
+	const staging = "file:///staging/config.json"
+	longURI := "file:///" + strings.Repeat("x", model.MaxMetadataKeyRunes)
+	// Reserve prod's URI as another resource's display name to exercise the
+	// fallback for URI-derived names already in use.
+	first := &trpcmcp.ListResourcesResult{Resources: []trpcmcp.Resource{
+		{Name: "config", URI: longURI},
+		{Name: "config", URI: staging},
+	}}
+	first.NextCursor = "next"
+	next := &trpcmcp.ListResourcesResult{Resources: []trpcmcp.Resource{
+		{Name: "config", URI: prod},
+		{Name: prod, URI: "file:///guide"},
+	}}
+	connector := &resourceCatalogConnector{pages: map[trpcmcp.Cursor]*trpcmcp.ListResourcesResult{"": first, "next": next}}
+	contract, err := collectContract(context.Background(), connector, testConfig(), true)
+	require.NoError(t, err)
+	require.Len(t, contract.ServiceFeatures, 4)
+	require.Equal(t, prod, contract.ServiceFeatures[0].Name, "keep a unique display name")
+	require.Equal(t, staging, contract.ServiceFeatures[2].Name, "use the URI for a shared display name")
+	for _, feature := range []*model.ServiceFeature{contract.ServiceFeatures[1], contract.ServiceFeatures[3]} {
+		require.Regexp(t, "^resource:sha256:[0-9a-f]{64}$", feature.Name)
+		require.Contains(t, feature.Content, `"name":"config"`)
+	}
+	require.NotEqual(t, contract.ServiceFeatures[1].Name, contract.ServiceFeatures[3].Name)
+
+	first.Resources, next.Resources = next.Resources, first.Resources
+	reordered, err := collectContract(context.Background(), connector, testConfig(), true)
+	require.NoError(t, err)
+	require.Equal(t, contract.ContentDigest, reordered.ContentDigest)
+
+	next.Resources = append(next.Resources, trpcmcp.Resource{Name: "another name", URI: prod})
+	repeated, err := collectContract(context.Background(), connector, testConfig(), true)
+	require.ErrorContains(t, err, "duplicate MCP contract feature ID")
+	require.Nil(t, repeated)
 }
 
 type emptyCapabilityConnector struct{ *fakeConnector }

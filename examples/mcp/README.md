@@ -6,9 +6,8 @@ This example follows the official `trpc-agent-go` MCP tool demo and adds the
 Polaris AI Registry path:
 
 ```text
-MCP Server -> PrepareServer -> mcp-server-name / protocol / path
-           -> CollectContract + ReportContract -> MCP Service Contract
-           -> go-naming-polarismesh
+MCP Server -> WrapRegistry -> register instance and MCP metadata
+                         -> read local catalog -> report Service Contract
 
 Agent      -> Polaris Discover -> healthy MCP instance -> official MCP tools
            -> LLM Agent -> A2A Server -> Polaris AI_AGENT registration
@@ -70,7 +69,8 @@ mcp-protocol-version
 mcp-endpoint-path
 ```
 
-It also reports a real Service Contract whose type is `mcp`. The Agent creates
+After registration, the wrapper reads the local MCP catalog and reports a
+Service Contract whose type is `mcp`. The Agent creates
 an adapter `mcp.Pool` with a `ConsumerAPI`; the example ToolSet discovers a
 healthy instance, reads the tool declarations from the native MCP endpoint, and
 routes every tool call through the Pool. This keeps discovery, health
@@ -102,6 +102,3 @@ service. It refuses to delete an MCP service with foreign instances.
 | `-port` (MCP server) | `18494` |
 | `-port` (Agent) | `18192` |
 | `-mcp-path` | `/mcp` |
-
-See the [MCP integration suite](../../integration/mcp/e2e_test.go) for
-metadata, contract, discovery, and pool-call assertions.

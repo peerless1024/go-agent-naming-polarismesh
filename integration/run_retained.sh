@@ -285,7 +285,7 @@ start() {
 }
 
 start a2a
-start mcp
+start mcp -run '^TestMCPMetadataContractDiscoveryAndPool$'
 start skill
 start a2a-agentcard \
     -run '^TestA2AAgentCardExampleAcrossProcesses$'

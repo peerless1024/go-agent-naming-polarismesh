@@ -101,7 +101,7 @@ func TestResolverAcceptsPromotedPlatformMetadata(t *testing.T) {
 	resolved, err := resolver.Resolve(context.Background(), "caller")
 	require.NoError(t, err)
 	require.Equal(t, "platform-metadata", resolved.InstanceID)
-	require.Equal(t, "http://127.0.0.1:18086/a2a", resolved.Endpoint)
+	require.Equal(t, "http://127.0.0.1:18086/a2a/", resolved.Endpoint)
 	require.Equal(t, "1.0.0", resolved.Metadata["version"])
 }
 
@@ -139,7 +139,7 @@ func TestResolverSkipsBadCardsAndUnhealthyInstances(t *testing.T) {
 	resolved, err := resolver.Resolve(context.Background(), "caller")
 	require.NoError(t, err)
 	require.Equal(t, "good", resolved.InstanceID)
-	require.Equal(t, "http://127.0.0.1:18084/a2a", resolved.Endpoint)
+	require.Equal(t, "http://127.0.0.1:18084/a2a/", resolved.Endpoint)
 }
 
 func TestResolverRejectsEndpointMismatch(t *testing.T) {
@@ -387,7 +387,7 @@ func TestResolverBindingFailurePreservesOtherCallerFallback(t *testing.T) {
 	fallback, err := resolver.ResolveWithBinding(context.Background(), "caller-a", "JSONRPC")
 	require.NoError(t, err)
 	require.Equal(t, "JSONRPC", fallback.ProtocolBinding)
-	require.Equal(t, "http://127.0.0.1:19089/a2a", fallback.Endpoint)
+	require.Equal(t, "http://127.0.0.1:19089/a2a/", fallback.Endpoint)
 }
 
 func TestResolverMatchesEquivalentIPv6Representations(t *testing.T) {

@@ -84,7 +84,10 @@ func RegisterProvider(
 }
 
 // NewSDK creates one Polaris SDK context for a demo process.
-func NewSDK(discover, skillAddress string, enableSkills bool, timeout time.Duration) (api.SDKContext, error) {
+func NewSDK(
+	discover, skillAddress string, enableSkills bool, timeout time.Duration,
+	options ...func(polarisconfig.Configuration),
+) (api.SDKContext, error) {
 	cfg := polarisconfig.NewDefaultConfiguration([]string{discover})
 	cfg.GetGlobal().GetAPI().SetTimeout(timeout)
 	cfg.GetGlobal().GetAPI().SetMaxRetryTimes(0)
@@ -103,6 +106,9 @@ func NewSDK(discover, skillAddress string, enableSkills bool, timeout time.Durat
 		if token := firstEnvironment("POLARIS_SKILL_TOKEN", "POLARIS_TOKEN"); token != "" {
 			cfg.GetSkill().SetToken(token)
 		}
+	}
+	for _, setup := range options {
+		setup(cfg)
 	}
 	return api.InitContextByConfig(cfg)
 }

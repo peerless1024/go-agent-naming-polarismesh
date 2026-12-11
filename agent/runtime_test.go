@@ -131,7 +131,8 @@ func TestRuntimeUpdatedCardOwnsNestedFields(t *testing.T) {
 
 	updated, err := runtime.AgentCard()
 	require.NoError(t, err)
-	require.Equal(t, "http://127.0.0.1:18080/a2a", updated.SupportedInterfaces[0].URL)
+	// trpc-agent-go v1.13.0 advertises the exact mounted JSON-RPC path with a trailing slash.
+	require.Equal(t, "http://127.0.0.1:18080/a2a/", updated.SupportedInterfaces[0].URL)
 	afterMutationJSON, _, err := runtime.AgentCardJSON()
 	require.NoError(t, err)
 	require.Equal(t, updatedJSON, afterMutationJSON)

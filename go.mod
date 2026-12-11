@@ -10,9 +10,9 @@ require (
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/protobuf v1.36.5
 	trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20260813112030-aed2c1f02f9c
-	trpc.group/trpc-go/trpc-agent-go v1.11.0
+	trpc.group/trpc-go/trpc-agent-go v1.13.0
 	trpc.group/trpc-go/trpc-go v1.1.0
-	trpc.group/trpc-go/trpc-mcp-go v0.0.17
+	trpc.group/trpc-go/trpc-mcp-go v0.0.21-0.20261210104609-ffa8e8710e63
 	trpc.group/trpc-go/trpc-naming-polarismesh v1.1.0
 )
 

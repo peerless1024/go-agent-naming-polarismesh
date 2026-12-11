@@ -11,6 +11,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -23,6 +24,17 @@ import (
 // initialization. The boolean is false until initialization succeeds.
 type ServerCapabilitiesProvider interface {
 	ServerCapabilities() (trpcmcp.ServerCapabilities, bool)
+}
+
+type rawToolsLister interface {
+	ListToolsRaw(context.Context, *trpcmcp.ListToolsRequest) (json.RawMessage, error)
+}
+
+var errRawToolsUnsupported = errors.New("automatic MCP contract reporting requires trpc-mcp-go with ListToolsRaw support")
+
+func sdkSupportsRawTools() bool {
+	_, ok := any((*trpcmcp.Client)(nil)).(rawToolsLister)
+	return ok
 }
 
 type managedConnector struct {
@@ -274,6 +286,35 @@ func (c *managedConnector) Close() error {
 	case <-timer.C:
 		return context.DeadlineExceeded
 	}
+}
+
+// rawTools returns the optional SDK operation wrapped in the connector's
+// request gate, so it observes the same timeout and close semantics as ListTools.
+func (c *managedConnector) rawTools() rawToolsLister {
+	lister, ok := c.connector.(rawToolsLister)
+	if !ok {
+		return nil
+	}
+	return serializedRawToolsLister{managed: c, lister: lister}
+}
+
+type serializedRawToolsLister struct {
+	managed *managedConnector
+	lister  rawToolsLister
+}
+
+func (s serializedRawToolsLister) ListToolsRaw(ctx context.Context, req *trpcmcp.ListToolsRequest) (json.RawMessage, error) {
+	return connectorCall(s.managed, ctx, func(ctx context.Context) (json.RawMessage, error) {
+		return s.lister.ListToolsRaw(ctx, req)
+	})
+}
+
+func contractRawTools(connector trpcmcp.Connector) rawToolsLister {
+	if managed, ok := connector.(interface{ rawTools() rawToolsLister }); ok {
+		return managed.rawTools()
+	}
+	lister, _ := connector.(rawToolsLister)
+	return lister
 }
 
 type managedSessionConnector struct {

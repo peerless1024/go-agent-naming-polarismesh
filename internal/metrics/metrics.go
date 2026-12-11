@@ -23,6 +23,18 @@ func ReportAgentDiscoveryFallback(namespace, service string) {
 	reportAgentResolverMetric("discovery_fallback", namespace, service, "")
 }
 
+// ReportMCPSessionCleanupFailure counts failed MCP session termination requests.
+func ReportMCPSessionCleanupFailure(namespace, service string) {
+	dimensions := []*metrics.Dimension{
+		{Name: "namespace", Value: namespace},
+		{Name: "service", Value: service},
+	}
+	indices := []*metrics.Metrics{
+		metrics.NewMetrics("trpc.AgentPolarisMCP.session_cleanup_failure", 1, metrics.PolicySUM),
+	}
+	_ = metrics.ReportMultiDimensionMetricsX(agentPolarisMetricsKey, dimensions, indices)
+}
+
 func reportAgentResolverMetric(name, namespace, service, instanceID string) {
 	dimensions := []*metrics.Dimension{
 		{Name: "namespace", Value: namespace},

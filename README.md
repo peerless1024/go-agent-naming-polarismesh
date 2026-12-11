@@ -276,17 +276,38 @@ types into the root package or `polaris-go`.
 
 - `PrepareServer` builds and validates `mcp-server-name`,
   `mcp-protocol-version`, and the transport-specific endpoint path.
-- `CollectContract` reads only the initialized server's declared Tools,
-  Resources, and Prompts capabilities and reports contract
-  type `mcp`, feature types `101/102/103`, request methods, and notification
-  metadata. Contract reporting uses `ProviderAPI.ReportServiceContract`; queries use
-  `ConsumerAPI.GetServiceContract`. Reporting defaults to fail-fast and can use
-  `warn` for an explicit best-effort mode.
+- `PreparedServer.WrapRegistry` connects to the local MCP route after instance
+  registration, then reports the startup catalog of Tools, Resources, and
+  Prompts to Polaris. Use `PrepareRegistryConfig` for one static endpoint,
+  enable `provider.reportServiceContractEnable` before creating the SDK context,
+  and start the MCP listener before calling `Register`. Pass a fresh,
+  endpoint-specific registry to `WrapRegistry`. It wraps `base.Provider` to
+  validate the final registration request after dynamic metadata is applied.
+  Use the returned registry for registration and deregistration. An empty
+  catalog leaves the stored contract intact.
+- The default `fail-fast` policy attempts to deregister the instance and
+  returns the error when collection or reporting fails. The example uses
+  `warn`, which logs the failure and keeps the instance available. One instance
+  per service and contract version can report the shared catalog.
+- `CollectContract` also reads the declared capabilities for manual reporting.
+  The contract type is `mcp`, with feature types `101/102/103` for Tools,
+  Resources, and Prompts. Report through `ProviderAPI.ReportServiceContract`
+  and query through `ConsumerAPI.GetServiceContract`.
 - `NewClient` supports SSE and Streamable HTTP; `NewStdioClient` keeps stdio
   local and never creates a network instance.
 - `Pool` and `Watcher` maintain one initialized client per healthy instance,
   detect endpoint/path/protocol replacements, and report call results as
   `InstanceTypeMCP`.
+
+Automatic reporting uses the upstream `trpc-mcp-go` version pinned in `go.mod`
+for raw Tool declarations and session cleanup. The collector preserves nested
+Tool schemas and validates the object-typed root required by MCP. When
+Resources share a display name, Polaris stores distinct names derived from
+their URIs. The original name and URI remain in each Resource's JSON.
+
+Streamable HTTP session termination after failed initialization is best
+effort. It may finish after `NewClient` returns when the initialization
+deadline expires.
 
 Adapter clients retain initialization capabilities. External connectors must
 implement `ServerCapabilitiesProvider` or supply the actual initialization
@@ -294,9 +315,9 @@ capabilities through `Config.ServerCapabilities` before collecting a contract.
 Errors from declared capabilities remain failures.
 
 Client operations are serialized per connector; queueing is cancellable and
-included in `Timeout`. Streamable HTTP disables the SDK's independent GET SSE
-connection because its session/event fields are not concurrency-safe. POST SSE
-responses and legacy SSE remain supported. Custom Streamable HTTP pool factories
+included in `Timeout`. The adapter disables the independent Streamable HTTP
+GET SSE connection. POST SSE responses and legacy SSE remain supported.
+Custom Streamable HTTP pool factories
 must return an adapter `NewClient` or another concurrency-safe connector, not a
 bare `trpc-mcp-go.Client`.
 Custom connectors must honor request contexts and synchronize background work.

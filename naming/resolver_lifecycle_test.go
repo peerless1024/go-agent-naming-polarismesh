@@ -397,7 +397,7 @@ func TestResolverLatestSnapshotCannotBeChangedByCaller(t *testing.T) {
 	fallback, err := resolver.Resolve(context.Background(), "caller")
 	require.NoError(t, err)
 	require.NotContains(t, fallback.Metadata, "changed")
-	require.Equal(t, "http://127.0.0.1:18080/a2a", fallback.Endpoint)
+	require.Equal(t, "http://127.0.0.1:18080/a2a/", fallback.Endpoint)
 	require.Equal(t, fallback.Endpoint, fallback.Card.PrimaryURL())
 }
 

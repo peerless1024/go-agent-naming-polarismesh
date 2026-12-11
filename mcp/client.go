@@ -19,14 +19,17 @@ import (
 	"sync"
 	"time"
 
+	polarislog "github.com/polarismesh/polaris-go/pkg/log"
+	adaptermetrics "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/metrics"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 )
 
 // NewClient creates and initializes one MCP client for a network endpoint.
 // Connector operations are serialized with cancellable, bounded admission.
-// Independent Streamable HTTP GET SSE is disabled because the pinned SDK
-// accesses its session and event state without synchronization. POST SSE
-// responses and the legacy SSE transport remain supported.
+// Independent Streamable HTTP GET SSE is disabled. POST SSE responses and the
+// legacy SSE transport remain supported.
+// On initialization failure, session termination is best effort and may
+// finish after NewClient returns if the initialization context has expired.
 // Synchronous callbacks must enqueue requests instead of issuing them through
 // the same connector while its current request is still in progress.
 func NewClient(
@@ -70,22 +73,13 @@ func NewClient(
 		return nil, fmt.Errorf("create MCP client: %w", err)
 	}
 	connector = manageConnector(connector, config.Timeout)
-	_, err = initializeConnectorBounded(ctx, config, connector)
-	if err != nil {
-		_ = closeConnectorBounded(connector, config.Timeout)
+	initCtx, cancel := context.WithTimeout(ctx, config.Timeout)
+	defer cancel()
+	if _, err := initializeConnector(initCtx, config, connector); err != nil {
+		closeNetworkClient(initCtx, connector, config, polarislog.GetBaseLogger())
 		return nil, err
 	}
 	return connector, nil
-}
-
-func initializeConnectorBounded(
-	ctx context.Context,
-	config Config,
-	connector trpcmcp.Connector,
-) (*trpcmcp.InitializeResult, error) {
-	initCtx, cancel := context.WithTimeout(ctx, config.Timeout)
-	defer cancel()
-	return initializeConnector(initCtx, config, connector)
 }
 
 func initializeConnector(
@@ -277,6 +271,33 @@ func (b *cancelableBody) close() {
 func (b *cancelableBody) Close() error {
 	b.close()
 	return b.closeErr
+}
+
+// closeNetworkClient gives session termination its own timeout and uses the
+// caller's authentication values. It waits only while the startup context is live.
+func closeNetworkClient(
+	ctx context.Context, connector trpcmcp.Connector, config Config, logger polarislog.Logger,
+) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.Timeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		var terminateErr error
+		if session, ok := connector.(trpcmcp.SessionClient); ok && session.GetSessionID() != "" {
+			if err := session.TerminateSession(cleanup); err != nil {
+				adaptermetrics.ReportMCPSessionCleanupFailure(config.Namespace, config.Service)
+				terminateErr = fmt.Errorf("terminate MCP session: %w", err)
+			}
+		}
+		if err := errors.Join(terminateErr, connector.Close()); err != nil {
+			logger.Warnf("close MCP client %s/%s: %v", config.Namespace, config.Service, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 func closeConnectorBounded(connector trpcmcp.Connector, timeout time.Duration) error {

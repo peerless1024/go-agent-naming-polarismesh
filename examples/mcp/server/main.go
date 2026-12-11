@@ -23,11 +23,9 @@ import (
 	"time"
 
 	"github.com/polarismesh/polaris-go/api"
-	"github.com/polarismesh/polaris-go/pkg/model"
+	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/demo"
 	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
-	adapternaming "trpc.group/trpc-go/trpc-agent-naming-polarismesh/naming"
-	trpcregistry "trpc.group/trpc-go/trpc-go/naming/registry"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 	polarisregistry "trpc.group/trpc-go/trpc-naming-polarismesh/registry"
 )
@@ -79,12 +77,14 @@ func run(ctx context.Context) error {
 		"",
 		false,
 		timeout,
+		func(cfg polarisconfig.Configuration) {
+			cfg.GetProvider().SetReportServiceContractEnable(true)
+		},
 	)
 	if err != nil {
 		return fmt.Errorf("create Polaris SDK context: %w", err)
 	}
 	defer sdk.Destroy()
-	sdk.GetConfig().GetProvider().SetReportServiceContractEnable(true)
 
 	admin, err := demo.EnsureMCPService(namespace, serviceName, server, consolePort, timeout)
 	if err != nil {
@@ -104,19 +104,11 @@ func run(ctx context.Context) error {
 	cfg.Port = actualPort
 	cfg.EndpointPath = mcpPath
 	cfg.Timeout = timeout
+	cfg.ContractReportPolicy = adaptermcp.ContractReportWarn
 	prepared, err := adaptermcp.PrepareServer(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	registered, err := prepared.RegisterMetadata(registrar{})
-	if err != nil {
-		return err
-	}
-	if !registered {
-		return errors.New("MCP metadata provider was not registered")
-	}
-	defer polarisregistry.UnregisterMetadataProvider(serviceName)
-
 	mcpServer := newMCPServer(serviceName, serverVersion, mcpPath)
 	httpServer := &http.Server{Handler: mcpServer.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	serveDone := make(chan error, 1)
@@ -127,34 +119,34 @@ func run(ctx context.Context) error {
 		_ = httpServer.Shutdown(shutdown)
 	}()
 
-	registry, err := polarisregistry.NewRegistry(
-		api.NewProviderAPIByContext(sdk),
-		&polarisregistry.Config{
-			Namespace:      namespace,
-			ServiceName:    serviceName,
-			EnableRegister: true,
-			HeartBeat:      1,
-			TTL:            2,
-			ServiceToken:   os.Getenv("POLARIS_SERVICE_TOKEN"),
-		},
-	)
+	registryConfig, err := adaptermcp.PrepareRegistryConfig(polarisregistry.Config{
+		Namespace:      namespace,
+		ServiceName:    serviceName,
+		EnableRegister: true,
+		HeartBeat:      1,
+		TTL:            2,
+		ServiceToken:   os.Getenv("POLARIS_SERVICE_TOKEN"),
+	}, cfg)
 	if err != nil {
 		return err
 	}
-	if err := registry.Register(
-		serviceName,
-		trpcregistry.WithAddress(net.JoinHostPort(host, fmt.Sprint(actualPort))),
-	); err != nil {
+	base, err := polarisregistry.NewRegistry(api.NewProviderAPIByContext(sdk), registryConfig)
+	if err != nil {
+		return err
+	}
+	registry, err := prepared.WrapRegistry(ctx, base, (&url.URL{
+		Scheme: "http",
+		Host:   listener.Addr().String(),
+		Path:   mcpPath,
+	}).String())
+	if err != nil {
+		return err
+	}
+	if err := registry.Register(serviceName); err != nil {
 		return fmt.Errorf("register MCP server: %w", err)
 	}
 	defer func() { _ = registry.Deregister(serviceName) }()
-
-	contract, err := reportContract(ctx, sdk, cfg)
-	if err != nil {
-		return err
-	}
-	log.Printf("MCP server ready: namespace=%s service=%s endpoint=%s contract=%s",
-		namespace, serviceName, prepared.Endpoint, contract.ContentDigest)
+	log.Printf("MCP server ready: namespace=%s service=%s endpoint=%s", namespace, serviceName, prepared.Endpoint)
 
 	select {
 	case <-ctx.Done():
@@ -165,36 +157,6 @@ func run(ctx context.Context) error {
 		}
 		return nil
 	}
-}
-
-func reportContract(
-	ctx context.Context,
-	sdk api.SDKContext,
-	cfg adaptermcp.Config,
-) (*model.ServiceContract, error) {
-	connector, err := adaptermcp.NewClient(ctx, cfg, (&url.URL{
-		Scheme: cfg.Scheme,
-		Host:   net.JoinHostPort(cfg.Host, fmt.Sprint(cfg.Port)),
-		Path:   cfg.EndpointPath,
-	}).String())
-	if err != nil {
-		return nil, fmt.Errorf("connect local MCP server: %w", err)
-	}
-	defer func() { _ = connector.Close() }()
-	contract, err := adaptermcp.CollectContract(ctx, connector, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("collect MCP Service Contract: %w", err)
-	}
-	reported, err := adaptermcp.ReportContractWithConfig(
-		ctx,
-		api.NewProviderAPIByContext(sdk),
-		contract,
-		cfg,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("report MCP Service Contract: %w", err)
-	}
-	return reported, nil
 }
 
 func newMCPServer(name, version, path string) *trpcmcp.Server {
@@ -242,19 +204,6 @@ type weatherInput struct {
 type addInput struct {
 	A float64 `json:"a" description:"First number"`
 	B float64 `json:"b" description:"Second number"`
-}
-
-type registrar struct{}
-
-func (registrar) RegisterMetadataProvider(
-	service string,
-	provider adapternaming.MetadataProvider,
-) error {
-	return polarisregistry.RegisterMetadataProvider(service, provider)
-}
-
-func (registrar) UnregisterMetadataProvider(service string) {
-	polarisregistry.UnregisterMetadataProvider(service)
 }
 
 func initFlags() {

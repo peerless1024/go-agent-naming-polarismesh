@@ -115,7 +115,7 @@ func (c *Config) Unique(prefix string) string {
 }
 
 // SDK creates one Polaris SDK context. Callers own and destroy it.
-func (c *Config) SDK(enableSkill bool) (api.SDKContext, error) {
+func (c *Config) SDK(enableSkill bool, options ...func(polarisconfig.Configuration)) (api.SDKContext, error) {
 	cfg := polarisconfig.NewDefaultConfiguration([]string{c.DiscoverAddress()})
 	cfg.GetGlobal().GetAPI().SetTimeout(c.RequestTimeout)
 	cfg.GetGlobal().GetAPI().SetMaxRetryTimes(0)
@@ -135,6 +135,9 @@ func (c *Config) SDK(enableSkill bool) (api.SDKContext, error) {
 		if c.SkillToken != "" {
 			cfg.GetSkill().SetToken(c.SkillToken)
 		}
+	}
+	for _, setup := range options {
+		setup(cfg)
 	}
 	return api.InitContextByConfig(cfg)
 }
@@ -189,6 +192,41 @@ func (c *Config) DeleteService(service string, serviceType model.ServiceType) er
 		Type:      &serviceType,
 		Force:     true,
 	})
+}
+
+// DeleteMCPContracts removes the exact contract keys created by an MCP fixture.
+func (c *Config) DeleteMCPContracts(service, protocol string, versions ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.RequestTimeout)
+	defer cancel()
+	payload := make([]map[string]string, 0, len(versions))
+	for _, version := range versions {
+		payload = append(payload, map[string]string{
+			"namespace": c.Namespace, "service": service, "type": "mcp", "protocol": protocol, "version": version,
+		})
+	}
+	response, err := c.consoleJSON(ctx, http.MethodPost, "/naming/v1/service/contracts/delete", payload)
+	if err != nil {
+		return err
+	}
+	if response.Code != 200000 {
+		return fmt.Errorf("delete MCP contracts code=%d info=%s", response.Code, response.Info)
+	}
+	return nil
+}
+
+// ReadConsoleData decodes the data field returned by a Console list API.
+func (c *Config) ReadConsoleData(ctx context.Context, path string, query url.Values, output any) error {
+	response, err := c.consoleJSON(ctx, http.MethodGet, path+"?"+query.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	if response.Code != 200000 {
+		return fmt.Errorf("console %s code=%d info=%s", path, response.Code, response.Info)
+	}
+	if err := json.Unmarshal(response.Data, output); err != nil {
+		return fmt.Errorf("decode Console response for %s: %w", path, err)
+	}
+	return nil
 }
 
 // CreatePublishedSkill creates and publishes a multi-file Skill, then returns
@@ -446,9 +484,10 @@ type skillVersionInfo struct {
 }
 
 type consoleResponse struct {
-	Code     uint32         `json:"code"`
-	Info     string         `json:"info"`
-	Resource *skillResource `json:"resource"`
+	Code     uint32          `json:"code"`
+	Info     string          `json:"info"`
+	Resource *skillResource  `json:"resource"`
+	Data     json.RawMessage `json:"data"`
 }
 
 func (c *Config) consoleJSON(

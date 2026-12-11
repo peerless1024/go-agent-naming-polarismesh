@@ -133,6 +133,7 @@ done
 if [[ -n "${RUN_ID}" ]]; then
     cleanup_add_service "gan-e2e-${RUN_ID}-a2a"
     cleanup_add_service "gan-e2e-${RUN_ID}-mcp" true
+    cleanup_add_service "gan-e2e-${RUN_ID}-mcp-lifecycle" true
     cleanup_add_service "gan-e2e-${RUN_ID}-skill-agent"
     cleanup_add_service "gan-e2e-${RUN_ID}-agent-a"
     cleanup_add_service "gan-e2e-${RUN_ID}-agent-b"

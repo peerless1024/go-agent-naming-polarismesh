@@ -6,9 +6,8 @@
 链路：
 
 ```text
-MCP Server -> PrepareServer -> mcp-server-name / protocol / path
-           -> CollectContract + ReportContract -> MCP Service Contract
-           -> go-naming-polarismesh
+MCP Server -> WrapRegistry -> 注册实例和 MCP metadata
+                         -> 读取本机 MCP 目录 -> 上报 Service Contract
 
 Agent      -> Polaris Discover -> 健康 MCP 实例 -> 官方 MCP 工具
            -> LLM Agent -> A2A Server -> 北极星 AI_AGENT 注册
@@ -70,7 +69,8 @@ mcp-protocol-version
 mcp-endpoint-path
 ```
 
-同时上报 type 为 `mcp` 的真实 Service Contract。Agent 使用适配层
+实例注册成功后，包装器读取本机 MCP 目录并上报 type 为 `mcp` 的 Service Contract。
+Agent 使用适配层
 `mcp.Pool` 和 `ConsumerAPI` 发现健康实例；示例 ToolSet 从真实 MCP endpoint
 读取工具声明，并通过 Pool 执行每次工具调用。这样服务发现、健康过滤、调用
 上报和连接生命周期都不需要进入模型提示词。
@@ -101,6 +101,3 @@ AgentCard 会把它们公布为 A2A skills。
 | `-port`（MCP server） | `18494` |
 | `-port`（Agent） | `18192` |
 | `-mcp-path` | `/mcp` |
-
-metadata、Contract、发现和 Pool 调用的自动验证见
-[MCP 集成测试](../../integration/mcp/e2e_test.go)。

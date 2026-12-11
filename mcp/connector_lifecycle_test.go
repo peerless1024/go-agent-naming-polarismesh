@@ -30,6 +30,86 @@ import (
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 )
 
+func TestNewClientTerminatesSessionOnInitializationFailure(t *testing.T) {
+	for _, failure := range []string{"protocol version mismatch", "initialized notification"} {
+		t.Run(failure, func(t *testing.T) {
+			cfg := testConfig()
+			type authKey struct{}
+			const token = "test-token"
+			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), authKey{}, token))
+			defer cancel()
+
+			var cleanupContextOK atomic.Bool
+			var cleanupTried atomic.Int32
+			var authenticated atomic.Bool
+			var posts atomic.Int32
+			cfg.ClientOptions = []trpcmcp.ClientOption{
+				trpcmcp.WithHTTPBeforeRequest(func(reqCtx context.Context, req *http.Request) error {
+					if req.Method == http.MethodDelete {
+						_, bounded := reqCtx.Deadline()
+						cleanupContextOK.Store(bounded && reqCtx.Err() == nil)
+					}
+					if req.Method == http.MethodPost && posts.Add(1) == 2 &&
+						failure == "initialized notification" {
+						cancel()
+						return context.Canceled
+					}
+					if value, ok := reqCtx.Value(authKey{}).(string); ok {
+						req.Header.Set("Authorization", "Bearer "+value)
+					}
+					return nil
+				}),
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					cleanupTried.Add(1)
+					authenticated.Store(r.Header.Get("Authorization") == "Bearer "+token &&
+						r.Header.Get("Mcp-Session-Id") == "test-session")
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				var request struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.NewDecoder(r.Body).Decode(&request) != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if request.Method != "initialize" {
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				version := cfg.ProtocolVersion
+				if failure == "protocol version mismatch" {
+					version = trpcmcp.ProtocolVersion_2024_11_05
+				}
+				w.Header().Set("Mcp-Session-Id", "test-session")
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0", "id": request.ID,
+					"result": map[string]any{
+						"protocolVersion": version, "capabilities": map[string]any{},
+						"serverInfo": map[string]string{"name": cfg.Service, "version": cfg.ServerVersion},
+					},
+				})
+			}))
+			defer server.Close()
+
+			client, err := NewClient(ctx, cfg, server.URL)
+			require.Nil(t, client)
+			require.ErrorContains(t, err, failure)
+			if failure == "initialized notification" {
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+			}
+			require.Eventually(t, func() bool {
+				return cleanupTried.Load() == 1 &&
+					(!sdkSupportsRawTools() || (authenticated.Load() && cleanupContextOK.Load()))
+			}, time.Second, time.Millisecond)
+		})
+	}
+}
+
 func sessionTestInstance(t *testing.T, endpoint string, cfg Config) model.Instance {
 	t.Helper()
 	parsed, err := url.Parse(endpoint)

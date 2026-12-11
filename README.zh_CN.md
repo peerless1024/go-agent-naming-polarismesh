@@ -246,24 +246,37 @@ SDK Context 也会将 Skill message/download 超时对齐到 `PolarisRequestTime
 
 - `PrepareServer` 构建并校验 `mcp-server-name`、`mcp-protocol-version`
   和 transport endpoint path。
-- `CollectContract` 仅采集初始化响应中声明的 Tools、Resources、Prompts 能力，
-  上报 contract type `mcp`、
-  feature type `101/102/103`、request method 和 notification metadata。Contract
-  上报使用 `ProviderAPI.ReportServiceContract`，查询使用
-  `ConsumerAPI.GetServiceContract`。上报默认 fail-fast，也可显式配置 `warn`
-  进入 best-effort 模式。
+- `PreparedServer.WrapRegistry` 在实例注册成功后连接本机 MCP 路由，采集启动时的
+  Tools、Resources 和 Prompts，再写入北极星。用 `PrepareRegistryConfig` 配置单个
+  静态 endpoint，在创建 SDKContext 前开启 `provider.reportServiceContractEnable`，
+  并在调用 `Register` 前启动 MCP 监听。传入为该 endpoint 新建的 Registry。
+  `WrapRegistry` 会包装 `base.Provider`，校验合并动态 metadata 后的实际注册请求。
+  用返回的 Registry 注册和反注册。空目录会跳过上报，保留已有契约。
+- `fail-fast` 是默认策略。采集或上报出错时，包装器尝试反注册实例，再把错误交给
+  启动入口。示例使用 `warn`，记录失败并继续服务。同一服务的同一个契约版本由一个
+  实例上报即可。
+- `CollectContract` 也可以手动读取服务器声明的能力。契约类型为 `mcp`，Tool、
+  Resource、Prompt 对应 Feature 类型 `101/102/103`。通过
+  `ProviderAPI.ReportServiceContract` 上报，通过 `ConsumerAPI.GetServiceContract` 查询。
 - `NewClient` 支持 SSE 与 Streamable HTTP；`NewStdioClient` 只做本地连接，
   不注册网络实例。
 - `Pool`/`Watcher` 为每个健康实例维护已初始化 Client，识别 endpoint、path 和
   protocol 替换，并把调用结果按 `InstanceTypeMCP` 上报。
 
+自动上报使用 `go.mod` 指定的上游 `trpc-mcp-go` 读取原始 Tool 声明并清理会话。
+工具根级 Schema 按 MCP 协议要求校验对象类型，嵌套定义原样保留。Resource 展示名
+重复时，Polaris 使用由 URI 生成的名称区分，原始名称和 URI 保留在各条资源的 JSON 中。
+
+Streamable HTTP 初始化失败时会尽力清理会话。初始化超时后，清理可能在
+`NewClient` 返回后完成。
+
 适配层 Client 保留初始化能力。外部 Connector 在采集契约前必须实现
 `ServerCapabilitiesProvider`，或通过 `Config.ServerCapabilities` 提供真实的
 初始化能力；已声明能力的调用错误仍返回失败。
 
-每个 Connector 的操作串行执行，排队支持取消且计入 `Timeout`。Streamable HTTP
-禁用 SDK 独立的 GET SSE 连接，避免其未同步的 session/event 字段发生竞争；
-POST SSE 响应及旧版 SSE 传输仍受支持。自定义 Streamable HTTP Pool factory 必须
+每个 Connector 的操作串行执行，排队支持取消且计入 `Timeout`。适配层禁用
+Streamable HTTP 独立的 GET SSE 连接，POST SSE 响应及旧版 SSE 传输仍受支持。
+自定义 Streamable HTTP Pool factory 必须
 返回适配层 `NewClient` 或其他并发安全 Connector，不能返回裸的
 `trpc-mcp-go.Client`。
 自定义 Connector 必须遵循请求 context，并同步其后台任务。同步 notification
