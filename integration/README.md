@@ -8,7 +8,7 @@ the examples. The tests are guarded by the `integration` build tag, so normal
 
 | Suite | Real dependencies | Assertions |
 | --- | --- | --- |
-| [a2a](./a2a) | Polaris, loopback A2A | AgentCard metadata, discovery, unary call, streaming, cancellation |
+| [a2a](./a2a) | Polaris, loopback A2A | AgentCard metadata, discovery, unary call, streaming, cancellation, dynamic Agent search and invocation |
 | [mcp](./mcp) | Polaris, loopback MCP | MCP metadata, Service Contract, discovery, Pool tool call |
 | [skill](./skill) | Polaris Skill data plane, loopback A2A | Publish, install, repository assembly, `skill_load` model injection |
 | [a2a-agentcard](./a2a-agentcard) | Polaris, loopback A2A | Registered Agent A calls two versioned Agent B instances; the provider's default mode validates the Polaris AI Registry AgentCard 1.0/0.3 multi-protocol enhancement |

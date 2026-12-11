@@ -87,6 +87,51 @@ the run context.
 Expected: the provider observes cancellation (`Canceled > 0`) and returns to
 zero active invocations within the bounded wait.
 
+## Dynamic Discovery Test
+
+`TestA2AAutoDiscoverySearchInvalidationAndInvocation` in
+[auto_discovery_e2e_test.go](auto_discovery_e2e_test.go) registers two
+AI_AGENT providers in the same run and drives the adapter tools directly.
+
+| Resource | Value |
+| --- | --- |
+| Provider services | `gan-e2e-<run-id>-auto-billing`, `gan-e2e-<run-id>-auto-order` |
+| Coordinator service | `gan-e2e-<run-id>-auto-coordinator`, not registered |
+| Instances | One healthy instance per provider |
+| Catalog | Real Polaris `SERVICES + SERVICE_TYPE_AI_AGENT` query |
+| A2A call | One blocking JSON-RPC request to the selected provider |
+
+The default `integration` build uses a test-local raw gRPC catalog. Building
+with `integration,polaris_agent_discovery` uses the adapter's real
+`polaris-go` catalog API instead. The target server must honor
+`SERVICES + SERVICE_TYPE_AI_AGENT`; an older server that returns microservice
+entries is classified as unsupported and the case fails without falling back.
+
+### [case 2.1 search and invocation]
+
+Operation: search the exact billing service name, then invoke its opaque
+candidate ID with `hello`.
+
+Expected: the billing candidate is returned and the blocking A2A result is
+`echo|v1.0.0|hello`.
+
+### [case 2.2 candidate invalidation]
+
+Operation: search the order service in the same root invocation, then invoke
+the previous billing candidate ID.
+
+Expected: the old ID returns `candidate_expired` and the order candidate is
+current.
+
+### [case 2.3 hop limit and lazy SubAgent]
+
+Operation: invoke at hop 3 with max 3, then discover lazy SubAgents in a new
+root invocation and run the selected order Agent.
+
+Expected: the hop-limited call returns `hop_limit_exceeded`; the lazy SubAgent
+revalidates and returns `echo|v1.0.0|hello`. The lazy run retries while the
+second provider's instance reaches the consumer cache.
+
 ## Verification
 
 The test asserts:
@@ -97,6 +142,8 @@ The test asserts:
 - Exact unary response.
 - Streaming output and event count.
 - Provider cancellation and active-invocation cleanup.
+- Dynamic catalog search, opaque candidate invalidation, selected-only A2A
+  invocation, hop-limit rejection, and lazy SubAgent execution.
 
 ## Cleanup
 

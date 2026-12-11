@@ -7,7 +7,7 @@
 
 | 套件 | 真实依赖 | 断言 |
 | --- | --- | --- |
-| [a2a](./a2a) | 北极星、loopback A2A | AgentCard metadata、发现、单次调用、流式输出、取消 |
+| [a2a](./a2a) | 北极星、loopback A2A | AgentCard metadata、发现、单次调用、流式输出、取消、动态 Agent 搜索与调用 |
 | [mcp](./mcp) | 北极星、loopback MCP | MCP metadata、Service Contract、发现、Pool 工具调用 |
 | [skill](./skill) | 北极星 Skill 数据面、loopback A2A | 发布、安装、Repository、`skill_load` 注入模型请求 |
 | [a2a-agentcard](./a2a-agentcard) | 北极星、loopback A2A | 已注册 Agent A 调用两个版本的 Agent B；Provider 默认模式验证北极星 AI 注册中心的 AgentCard 1.0/0.3 多协议增强 |

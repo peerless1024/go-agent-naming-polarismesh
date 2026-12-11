@@ -13,6 +13,7 @@ Agent with a deterministic stub.
 | [mcp](./mcp) | An MCP server with a real Service Contract; an Agent discovers it through Polaris and uses its tools over A2A | Yes |
 | [skill](./skill) | Publish a Skill to Polaris; an LLM Agent installs it, loads it with `skill_load`, and serves A2A | Yes |
 | [a2a-agentcard](./a2a-agentcard) | Registered Agent A calls two live versions of registered Agent B without an LLM | No |
+| [a2a-auto-discovery](./a2a-auto-discovery) | An LLM coordinator searches the Agent catalog and invokes a selected A2A Agent | Yes |
 
 The `a2a-agentcard` provider defaults to the Polaris AI Registry AgentCard
 multi-protocol enhancement; explicit `-role agent-a|agent-b` selects the
@@ -63,12 +64,23 @@ The `a2a-agentcard` example has no model dependency:
 ./examples/a2a-agentcard/verify.sh --polaris-server "$POLARIS_SERVER"
 ```
 
+The dynamic discovery coordinator requires the
+`polaris_agent_discovery` build tag and a `polaris-go` version that exposes
+`NewAgentDiscoveryAPIByContext`:
+
+```bash
+go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
+```
+
 ## Cleanup
 
 Each example directory has a `cleanup.sh`. `--dry-run` previews the configured
 remote scope without writing. `--delete-service` removes the example's services
 and, for the Skill example, the published Skill. `--force` skips the
 confirmation prompt.
+
+The `a2a-auto-discovery` coordinator only consumes existing Agents, registers
+no remote resource, and has no cleanup script.
 
 The `a2a`, `mcp`, and `skill` programs run in the foreground; stop them with
 `Ctrl+C` before deleting remote resources. `a2a-agentcard/verify.sh` tracks its

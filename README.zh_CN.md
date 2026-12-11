@@ -201,6 +201,76 @@ remoteAgent, err := runtime.NewRemoteAgent(ctx, "tenant-a",
 `trpc.group/trpc-go/trpc-a2a-go/v2/client`。尚未发布的适配层 API 将直接传入
 可变 options 的方式调整为工厂，默认不传 options 的调用方式保持一致。
 
+## 动态发现 Agent
+
+`Runtime.NewAutoDiscovery` 创建 `discover_agents` 和 `invoke_agent` 两个工具。
+自动发现默认关闭，因此设置 `autoDiscovery.enabled` 前返回的工具列表为空。
+
+```yaml
+autoDiscovery:
+  enabled: false
+  namespaces: []  # 空列表使用当前 Agent 的 namespace
+  maxCandidates: 10
+  maxHops: 3
+```
+
+Go 首版只接受空命名空间列表或当前命名空间。`maxCandidates` 范围为
+`1..10`，`maxHops` 范围为 `1..5`。
+
+```go
+cfg.AutoDiscovery.Enabled = true
+runtime, err := polarisagent.New(
+	polarisagent.WithConfig(cfg),
+	polarisagent.WithSDKContext(sdkContext),
+)
+if err != nil {
+	return err
+}
+if err := runtime.Prepare(ctx); err != nil {
+	return err
+}
+discovery, err := runtime.NewAutoDiscovery()
+if err != nil {
+	return err
+}
+coordinator := llmagent.New(
+	"coordinator",
+	llmagent.WithModel(modelInstance),
+	llmagent.WithTools(discovery.Tools()),
+	llmagent.WithToolFilter(discovery.ToolFilter()),
+)
+```
+
+候选 ID 是不透明值，并限定在一次根运行内。新的搜索会使上一批 ID 失效。
+尚未发起远程调用的在途调用也会在发起前再次核对候选代次。调用时会重新核对
+选中的目录条目，只查询该服务，拒绝名称不一致的 AgentCard，排除推空保护
+实例，再发送一次阻塞的 A2A 1.0 请求。
+`DiscoverSubAgents` 从同一候选池返回懒加载 SubAgent，供请求专属协调者使用。
+
+`WithStaticTargetMatcher` 既隐藏两个工具，也会拒绝同一静态命中运行中的
+工具直接调用和 `DiscoverSubAgents`。默认调用器使用
+`PolarisRequestTimeout` 限制目录查询、静态回退、实例解析与 A2A 调用的总
+耗时，将单次 A2A 响应体限制为 4 MiB，并在自定义客户端选项之后强制应用
+已校验的协议绑定和租户。
+
+当前服务端目录只返回命名空间、名称、类型和 metadata。在发布契约补齐前，
+候选描述、Skills 和 `agentCardUrl` 保持为空。选中实例提供本次调用使用的
+已校验 AgentCard。
+
+真实 Polaris 目录适配放在 `polaris_agent_discovery` 构建标签后，因此当前
+分支仍可用 `polaris-go v1.8.0` 构建。启用该标签时，需要使用暴露
+`NewAgentDiscoveryAPIByContext` 的 `polaris-go` 版本。目录查询可通过
+`WithCatalogContext` 传递本次调用凭证。现有 `ConsumerAPI.GetInstances`
+没有 Context，因此按调用方隔离的实例凭证需要
+`naming.ContextInstanceLister`；默认 lister 使用 SDKContext token。配置
+`WithCatalogContext` 但未提供 Context 感知的 lister 时，默认调用器会失败
+关闭。忽略 `SERVICE_TYPE_AI_AGENT` 的服务端会被识别为不支持，不会把普通
+微服务作为 Agent 候选返回。
+
+能够继续委派的接收端应安装带上游校验器的
+`server/a2a.WithChainContext`。完整用法见
+[动态发现示例](examples/a2a-auto-discovery/README.zh_CN.md)。
+
 ## Skill
 
 Skill 支持三种加载模式：

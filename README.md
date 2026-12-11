@@ -224,6 +224,82 @@ The example uses `net/http`, `time`,
 `trpc.group/trpc-go/trpc-a2a-go/v2/client`. Passing saved, mutable options directly
 is replaced by this factory contract in the unreleased adapter API.
 
+## Dynamic Agent discovery
+
+`Runtime.NewAutoDiscovery` creates the `discover_agents` and `invoke_agent`
+tools. Discovery is disabled by default, so the returned tool list is empty
+until `autoDiscovery.enabled` is set.
+
+```yaml
+autoDiscovery:
+  enabled: false
+  namespaces: []  # empty uses the current Agent namespace
+  maxCandidates: 10
+  maxHops: 3
+```
+
+The first Go version accepts only an empty namespace list or the current
+namespace. `maxCandidates` is limited to `1..10`, and `maxHops` to `1..5`.
+
+```go
+cfg.AutoDiscovery.Enabled = true
+runtime, err := polarisagent.New(
+	polarisagent.WithConfig(cfg),
+	polarisagent.WithSDKContext(sdkContext),
+)
+if err != nil {
+	return err
+}
+if err := runtime.Prepare(ctx); err != nil {
+	return err
+}
+discovery, err := runtime.NewAutoDiscovery()
+if err != nil {
+	return err
+}
+coordinator := llmagent.New(
+	"coordinator",
+	llmagent.WithModel(modelInstance),
+	llmagent.WithTools(discovery.Tools()),
+	llmagent.WithToolFilter(discovery.ToolFilter()),
+)
+```
+
+Candidate IDs are opaque and scoped to one root run. A newer search invalidates
+the previous IDs, including an in-flight invocation that has not started its
+remote call. Invocation revalidates the selected catalog entry, queries only
+that service, rejects an AgentCard with another name, excludes
+push-empty-protected instances, and sends one blocking A2A 1.0 request.
+`DiscoverSubAgents` returns lazy SubAgents from the same candidate pool for a
+request-scoped coordinator.
+
+`WithStaticTargetMatcher` hides both tools and also rejects direct tool or
+`DiscoverSubAgents` calls for the same statically matched run. The default
+invoker bounds catalog queries, static fallback, and the complete
+instance-resolution and A2A call with `PolarisRequestTimeout`, caps one A2A
+response body at 4 MiB, and applies the validated protocol binding and tenant
+after custom client options.
+
+The current server catalog returns namespace, name, type, and metadata.
+Candidate descriptions, Skills, and `agentCardUrl` remain empty until the
+publishing contract supplies them. The selected instance provides the
+validated AgentCard used for the call.
+
+The real Polaris catalog adapter is behind the `polaris_agent_discovery` build
+tag so this branch still builds with `polaris-go v1.8.0`. Build the tag with a
+`polaris-go` version that exposes `NewAgentDiscoveryAPIByContext`. Catalog
+queries accept per-call credentials through `WithCatalogContext`. The current
+`ConsumerAPI.GetInstances` API has no context, so per-caller instance
+credentials require a `naming.ContextInstanceLister`; the default lister uses
+the SDKContext token. The default invoker fails closed when
+`WithCatalogContext` is configured without a context-aware lister. A server
+that ignores `SERVICE_TYPE_AI_AGENT` is reported as unsupported instead of
+returning ordinary microservices as Agent candidates.
+
+Receivers that can delegate again should install `server/a2a.WithChainContext`
+with an upstream verifier. See the
+[dynamic discovery example](examples/a2a-auto-discovery/README.md).
+
 ## Skills
 
 Skill loading supports three modes:

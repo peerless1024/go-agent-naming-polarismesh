@@ -12,6 +12,7 @@ Agent Skill 如何组合使用，而不是用确定性桩替代 Agent。
 | [mcp](./mcp) | MCP Server 上报真实 Service Contract；Agent 经北极星发现 MCP 并通过 A2A 提供工具型 Agent | 需要 |
 | [skill](./skill) | 向北极星发布 Skill；LLM Agent 安装后用 `skill_load` 加载，并通过 A2A 提供服务 | 需要 |
 | [a2a-agentcard](./a2a-agentcard) | 已注册 Agent A 调用两个不同版本的已注册 Agent B，不需要 LLM | 不需要 |
+| [a2a-auto-discovery](./a2a-auto-discovery) | LLM 协调者搜索 Agent 目录并调用选中的 A2A Agent | 需要 |
 
 `a2a-agentcard` 的 Provider 默认验证北极星 AI 注册中心的 AgentCard
 多协议增强场景；显式设置 `-role agent-a|agent-b` 才进入多版本调用流程。
@@ -60,11 +61,20 @@ go run ./examples/mcp/client
 ./examples/a2a-agentcard/verify.sh --polaris-server "$POLARIS_SERVER"
 ```
 
+动态发现协调者需要 `polaris_agent_discovery` 构建标签，以及暴露
+`NewAgentDiscoveryAPIByContext` 的 `polaris-go` 版本：
+
+```bash
+go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
+```
+
 ## 清理
 
 每个示例目录都有 `cleanup.sh`。`--dry-run` 只预览配置的远端资源范围，不写入；
 `--delete-service` 删除示例创建的服务，Skill 示例还会删除已发布 Skill；
 `--force` 跳过确认提示。
+
+`a2a-auto-discovery` 协调者只消费已有 Agent，不注册远端资源，因此没有清理脚本。
 
 `a2a`、`mcp` 和 `skill` 程序以前台方式运行，删除远端资源前请先用 `Ctrl+C`
 停止进程。`a2a-agentcard/verify.sh` 会记录分离运行的 Agent A/B 进程，

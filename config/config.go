@@ -33,6 +33,10 @@ const (
 	defaultA2AVersion       = "1.0"
 	defaultSkillListLimit   = 100
 	defaultSkillMaxSkills   = 1000
+	defaultAutoCandidates   = 10
+	defaultAutoMaxHops      = 3
+	maxAutoCandidates       = 10
+	maxAutoHops             = 5
 )
 
 const (
@@ -58,6 +62,18 @@ type SkillRef struct {
 	Version   string `json:"version" yaml:"version"`
 }
 
+// AutoDiscoveryConfig configures dynamic A2A Agent discovery.
+type AutoDiscoveryConfig struct {
+	// Enabled controls whether the discovery tools are exposed. It is disabled by default.
+	Enabled bool `json:"enabled" yaml:"enabled"`
+	// Namespaces limits discovery scope. An empty list uses the current Agent namespace.
+	Namespaces []string `json:"namespaces" yaml:"namespaces"`
+	// MaxCandidates limits the number of candidates returned by one search.
+	MaxCandidates int `json:"maxCandidates" yaml:"maxCandidates"`
+	// MaxHops limits the number of remote Agent calls in one discovery chain.
+	MaxHops int `json:"maxHops" yaml:"maxHops"`
+}
+
 // ID returns the canonical namespace:name@version identifier.
 func (r SkillRef) ID() string {
 	return fmt.Sprintf("%s:%s@%s", r.Namespace, r.Name, r.Version)
@@ -65,37 +81,38 @@ func (r SkillRef) ID() string {
 
 // Config configures the Polaris AI Registry adapter.
 type Config struct {
-	Namespace             string        `json:"namespace" yaml:"namespace"`
-	ServiceName           string        `json:"serviceName" yaml:"serviceName"`
-	AgentName             string        `json:"agentName" yaml:"agentName"`
-	AgentVersion          string        `json:"agentVersion" yaml:"agentVersion"`
-	Description           string        `json:"description" yaml:"description"`
-	Scheme                string        `json:"scheme" yaml:"scheme"`
-	AdvertiseHost         string        `json:"advertiseHost" yaml:"advertiseHost"`
-	AdvertisePort         int           `json:"advertisePort" yaml:"advertisePort"`
-	RegistrationPort      int           `json:"registrationPort" yaml:"registrationPort"`
-	A2AVersion            string        `json:"a2aVersion" yaml:"a2aVersion"`
-	A2APath               string        `json:"a2aPath" yaml:"a2aPath"`
-	Transport             string        `json:"transport" yaml:"transport"`
-	Streaming             bool          `json:"streaming" yaml:"streaming"`
-	RegistryEnabled       bool          `json:"registryEnabled" yaml:"registryEnabled"`
-	RegistryTTL           time.Duration `json:"registryTTL" yaml:"registryTTL"`
-	DiscoveryEnabled      bool          `json:"discoveryEnabled" yaml:"discoveryEnabled"`
-	SkillCacheDir         string        `json:"skillCacheDir" yaml:"skillCacheDir"`
-	SkillMode             string        `json:"skillMode" yaml:"skillMode"`
-	SkillRefs             []SkillRef    `json:"skillRefs" yaml:"skillRefs"`
-	SkillListLimit        int           `json:"skillListLimit" yaml:"skillListLimit"`
-	SkillMaxSkills        int           `json:"skillMaxSkills" yaml:"skillMaxSkills"`
-	SkillListRefresh      time.Duration `json:"skillListRefreshInterval" yaml:"skillListRefreshInterval"`
-	SkillFailureThreshold int           `json:"skillFailureThreshold" yaml:"skillFailureThreshold"`
-	SkillCacheMaxAge      time.Duration `json:"skillCacheMaxAge" yaml:"skillCacheMaxAge"`
-	MountSkills           bool          `json:"mountSkills" yaml:"mountSkills"`
-	MountSkillsReplace    bool          `json:"mountSkillsReplace" yaml:"mountSkillsReplace"`
-	UseServiceSkills      bool          `json:"useServiceSkills" yaml:"useServiceSkills"`
-	EnsureService         bool          `json:"ensureService" yaml:"ensureService"`
-	PolarisAddresses      []string      `json:"polarisAddresses" yaml:"polarisAddresses"`
-	PolarisToken          string        `json:"polarisToken" yaml:"polarisToken"`
-	PolarisRequestTimeout time.Duration `json:"polarisRequestTimeout" yaml:"polarisRequestTimeout"`
+	Namespace             string              `json:"namespace" yaml:"namespace"`
+	ServiceName           string              `json:"serviceName" yaml:"serviceName"`
+	AgentName             string              `json:"agentName" yaml:"agentName"`
+	AgentVersion          string              `json:"agentVersion" yaml:"agentVersion"`
+	Description           string              `json:"description" yaml:"description"`
+	Scheme                string              `json:"scheme" yaml:"scheme"`
+	AdvertiseHost         string              `json:"advertiseHost" yaml:"advertiseHost"`
+	AdvertisePort         int                 `json:"advertisePort" yaml:"advertisePort"`
+	RegistrationPort      int                 `json:"registrationPort" yaml:"registrationPort"`
+	A2AVersion            string              `json:"a2aVersion" yaml:"a2aVersion"`
+	A2APath               string              `json:"a2aPath" yaml:"a2aPath"`
+	Transport             string              `json:"transport" yaml:"transport"`
+	Streaming             bool                `json:"streaming" yaml:"streaming"`
+	RegistryEnabled       bool                `json:"registryEnabled" yaml:"registryEnabled"`
+	RegistryTTL           time.Duration       `json:"registryTTL" yaml:"registryTTL"`
+	DiscoveryEnabled      bool                `json:"discoveryEnabled" yaml:"discoveryEnabled"`
+	SkillCacheDir         string              `json:"skillCacheDir" yaml:"skillCacheDir"`
+	SkillMode             string              `json:"skillMode" yaml:"skillMode"`
+	SkillRefs             []SkillRef          `json:"skillRefs" yaml:"skillRefs"`
+	SkillListLimit        int                 `json:"skillListLimit" yaml:"skillListLimit"`
+	SkillMaxSkills        int                 `json:"skillMaxSkills" yaml:"skillMaxSkills"`
+	SkillListRefresh      time.Duration       `json:"skillListRefreshInterval" yaml:"skillListRefreshInterval"`
+	SkillFailureThreshold int                 `json:"skillFailureThreshold" yaml:"skillFailureThreshold"`
+	SkillCacheMaxAge      time.Duration       `json:"skillCacheMaxAge" yaml:"skillCacheMaxAge"`
+	MountSkills           bool                `json:"mountSkills" yaml:"mountSkills"`
+	MountSkillsReplace    bool                `json:"mountSkillsReplace" yaml:"mountSkillsReplace"`
+	UseServiceSkills      bool                `json:"useServiceSkills" yaml:"useServiceSkills"`
+	EnsureService         bool                `json:"ensureService" yaml:"ensureService"`
+	PolarisAddresses      []string            `json:"polarisAddresses" yaml:"polarisAddresses"`
+	PolarisToken          string              `json:"polarisToken" yaml:"polarisToken"`
+	PolarisRequestTimeout time.Duration       `json:"polarisRequestTimeout" yaml:"polarisRequestTimeout"`
+	AutoDiscovery         AutoDiscoveryConfig `json:"autoDiscovery" yaml:"autoDiscovery"`
 }
 
 // DefaultConfig returns the adapter defaults.
@@ -113,6 +130,10 @@ func DefaultConfig() Config {
 		SkillMaxSkills:        defaultSkillMaxSkills,
 		MountSkillsReplace:    true,
 		PolarisRequestTimeout: defaultRequestTimeout,
+		AutoDiscovery: AutoDiscoveryConfig{
+			MaxCandidates: defaultAutoCandidates,
+			MaxHops:       defaultAutoMaxHops,
+		},
 	}
 }
 
@@ -222,6 +243,9 @@ func (c Config) Validate() error {
 	if c.SkillFailureThreshold < 0 {
 		return fmt.Errorf("%w: Skill failure threshold must not be negative", adaptererrors.ErrInvalidConfig)
 	}
+	if err := c.AutoDiscovery.Normalize().Validate(c.Namespace); err != nil {
+		return fmt.Errorf("%w: %v", adaptererrors.ErrInvalidConfig, err)
+	}
 	return nil
 }
 
@@ -300,6 +324,7 @@ func (c Config) Normalize() Config {
 			c.SkillMode = SkillModeNames
 		}
 	}
+	c.AutoDiscovery = c.AutoDiscovery.Normalize()
 	return c
 }
 
@@ -307,6 +332,53 @@ func (c Config) Normalize() Config {
 func (c Config) Clone() Config {
 	c.SkillRefs = append([]SkillRef(nil), c.SkillRefs...)
 	c.PolarisAddresses = append([]string(nil), c.PolarisAddresses...)
+	c.AutoDiscovery.Namespaces = append([]string(nil), c.AutoDiscovery.Namespaces...)
+	return c
+}
+
+// Validate validates the dynamic discovery scope and limits.
+func (c AutoDiscoveryConfig) Validate(namespace string) error {
+	if c.MaxCandidates < 1 || c.MaxCandidates > maxAutoCandidates {
+		return fmt.Errorf("auto discovery max candidates must be in 1..%d", maxAutoCandidates)
+	}
+	if c.MaxHops < 1 || c.MaxHops > maxAutoHops {
+		return fmt.Errorf("auto discovery max hops must be in 1..%d", maxAutoHops)
+	}
+	for _, candidate := range c.Namespaces {
+		if strings.TrimSpace(candidate) == "" {
+			return errors.New("auto discovery namespace must not be empty")
+		}
+		if strings.TrimSpace(candidate) != strings.TrimSpace(namespace) {
+			return fmt.Errorf(
+				"auto discovery namespace %q must match the current namespace %q",
+				candidate,
+				namespace,
+			)
+		}
+	}
+	return nil
+}
+
+// Normalize trims namespaces, removes duplicates, and fills zero limits.
+func (c AutoDiscoveryConfig) Normalize() AutoDiscoveryConfig {
+	c.Namespaces = append([]string(nil), c.Namespaces...)
+	seen := make(map[string]struct{}, len(c.Namespaces))
+	normalized := make([]string, 0, len(c.Namespaces))
+	for _, namespace := range c.Namespaces {
+		namespace = strings.TrimSpace(namespace)
+		if _, exists := seen[namespace]; exists {
+			continue
+		}
+		seen[namespace] = struct{}{}
+		normalized = append(normalized, namespace)
+	}
+	c.Namespaces = normalized
+	if c.MaxCandidates == 0 {
+		c.MaxCandidates = defaultAutoCandidates
+	}
+	if c.MaxHops == 0 {
+		c.MaxHops = defaultAutoMaxHops
+	}
 	return c
 }
 

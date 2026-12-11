@@ -161,6 +161,81 @@ func TestResolverRejectsEndpointMismatch(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoAvailableInstance)
 }
 
+func TestResolverRejectsCandidateIdentityAndProtectedInstances(t *testing.T) {
+	metadata := agentcardtest.CardMetadata(t, "127.0.0.1", 18085)
+	metadata[metadataPushEmptyProtect] = "enabled"
+	protected := testutil.InstanceWithMetadata(
+		"protected", "127.0.0.1", 18085, true, false, metadata)
+
+	otherConfig := testutil.ProviderConfig()
+	otherConfig.ServiceName = "other-agent"
+	otherConfig.AgentName = "other-agent"
+	otherCard, err := agentcard.NewAgentCard(otherConfig)
+	require.NoError(t, err)
+	otherMetadata, err := agentcard.BuildAgentInstanceMetadata(otherConfig, otherCard)
+	require.NoError(t, err)
+	other := testutil.InstanceWithMetadata(
+		"other", "127.0.0.1", 18086, true, false, otherMetadata)
+
+	expected := testutil.InstanceWithMetadata(
+		"expected", "127.0.0.1", 18087, true, false,
+		agentcardtest.CardMetadata(t, "127.0.0.1", 18087))
+	resolver := NewResolver(ResolverOptions{
+		Namespace:                 "Production",
+		Service:                   "customer-agent",
+		Timeout:                   time.Second,
+		Lister:                    &testutil.FakeInstanceLister{Responses: []*model.InstancesResponse{testutil.InstancesResponse(protected, other, expected)}},
+		ExpectedAgentName:         "customer-agent",
+		RejectPushEmptyProtection: true,
+	})
+	t.Cleanup(func() { require.NoError(t, resolver.Close()) })
+
+	resolved, err := resolver.Resolve(context.Background(), "caller")
+	require.NoError(t, err)
+	require.Equal(t, "expected", resolved.InstanceID)
+	require.Equal(t, "customer-agent", resolved.Card.Name)
+}
+
+func TestResolverUsesContextAwareInstanceLister(t *testing.T) {
+	instance := testutil.InstanceWithMetadata(
+		"contextual", "127.0.0.1", 18087, true, false,
+		agentcardtest.CardMetadata(t, "127.0.0.1", 18087))
+	lister := &contextInstanceLister{response: testutil.InstancesResponse(instance)}
+	resolver := NewResolver(ResolverOptions{
+		Namespace: "Production",
+		Service:   "customer-agent",
+		Timeout:   time.Second,
+		Lister:    lister,
+	})
+	t.Cleanup(func() { require.NoError(t, resolver.Close()) })
+	ctx := context.WithValue(context.Background(), contextListerKey{}, "caller")
+
+	resolved, err := resolver.Resolve(ctx, "caller")
+	require.NoError(t, err)
+	require.Equal(t, "contextual", resolved.InstanceID)
+	require.Equal(t, "caller", lister.context.Value(contextListerKey{}))
+}
+
+type contextListerKey struct{}
+
+type contextInstanceLister struct {
+	response *model.InstancesResponse
+	context  context.Context
+}
+
+func (l *contextInstanceLister) GetInstances(
+	*api.GetInstancesRequest,
+) (*model.InstancesResponse, error) {
+	return nil, errors.New("context-aware method was not used")
+}
+
+func (l *contextInstanceLister) GetInstancesWithContext(
+	ctx context.Context, _ *api.GetInstancesRequest,
+) (*model.InstancesResponse, error) {
+	l.context = ctx
+	return l.response, nil
+}
+
 func TestResolverAllowsBusinessPortDifferentFromRegistrationPort(t *testing.T) {
 	instance := testutil.InstanceWithMetadata(
 		"port-independent",

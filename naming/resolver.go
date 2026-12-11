@@ -38,6 +38,7 @@ import (
 const (
 	maxResolverCallerEntries = 1024
 	resolverFallbackTTL      = 30 * time.Second
+	metadataPushEmptyProtect = "internal-empty-protection"
 )
 
 var (
@@ -71,6 +72,8 @@ type Resolver struct {
 	timeout         time.Duration
 	lister          InstanceLister
 	protocolBinding string
+	expectedName    string
+	rejectProtected bool
 
 	mu       sync.RWMutex
 	closed   bool
@@ -88,6 +91,10 @@ type ResolverOptions struct {
 	Timeout         time.Duration
 	Lister          InstanceLister
 	ProtocolBinding string
+	// ExpectedAgentName rejects instances whose AgentCard belongs to another Agent.
+	ExpectedAgentName string
+	// RejectPushEmptyProtection rejects instances retained only by server-side push-empty protection.
+	RejectPushEmptyProtection bool
 }
 
 type resolverCaller struct {
@@ -116,6 +123,8 @@ func NewResolver(options ResolverOptions) *Resolver {
 		timeout:         options.Timeout,
 		lister:          options.Lister,
 		protocolBinding: options.ProtocolBinding,
+		expectedName:    options.ExpectedAgentName,
+		rejectProtected: options.RejectPushEmptyProtection,
 		bindingStates:   make(map[string]*resolverBindingState),
 		now:             time.Now,
 		closedCh:        make(chan struct{}),
@@ -228,7 +237,13 @@ func (r *Resolver) resolveOnce(
 		},
 	}
 	request.SetRetryCount(0)
-	response, err := r.lister.GetInstances(request)
+	var response *model.InstancesResponse
+	var err error
+	if contextual, ok := r.lister.(ContextInstanceLister); ok {
+		response, err = contextual.GetInstancesWithContext(ctx, request)
+	} else {
+		response, err = r.lister.GetInstances(request)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, false, ctxErr
 	}
@@ -247,11 +262,29 @@ func (r *Resolver) resolveOnce(
 		if instance == nil || !instance.IsHealthy() || instance.IsIsolated() {
 			continue
 		}
+		if r.rejectProtected {
+			if _, protected := instance.GetMetadata()[metadataPushEmptyProtect]; protected {
+				rejected = append(rejected, fmt.Errorf(
+					"instance %s: retained by push-empty protection", instance.GetId()))
+				adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
+				log.Warnf("skip push-empty protected A2A Agent instance %s", instance.GetId())
+				continue
+			}
+		}
 		resolved, err := resolveInstance(instance, protocolBinding)
 		if err != nil {
 			rejected = append(rejected, fmt.Errorf("instance %s: %w", instance.GetId(), err))
 			adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
 			log.Warnf("skip invalid A2A Agent instance %s: %v", instance.GetId(), err)
+			continue
+		}
+		if r.expectedName != "" && resolved.Card.Name != r.expectedName {
+			rejected = append(rejected, fmt.Errorf(
+				"instance %s: AgentCard name %q does not match %q",
+				instance.GetId(), resolved.Card.Name, r.expectedName))
+			adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
+			log.Warnf("skip A2A Agent instance %s with unexpected AgentCard name %q",
+				instance.GetId(), resolved.Card.Name)
 			continue
 		}
 		candidates = append(candidates, resolved)

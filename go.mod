@@ -21,7 +21,7 @@ require (
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/openai/openai-go v1.12.0 // indirect
 	github.com/panjf2000/ants/v2 v2.10.0 // indirect
-	google.golang.org/grpc v1.67.0 // indirect
+	google.golang.org/grpc v1.67.0
 )
 
 require (
