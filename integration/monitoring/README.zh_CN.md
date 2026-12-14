@@ -20,7 +20,7 @@
 | `fixtures_test.go` | loopback Agent、MCP、微服务和 mock Polaris fixture |
 | `lib.sh` | 远端资源准备、进程、指标、清理和归档公共逻辑 |
 | `run-local-pull.sh` | 连接真实 Polaris，验证主调端 Pull `/metrics` |
-| `run-cloud-push.sh` | 连接真实 Polaris，按 Pushgateway 回执验证 v2 投递 |
+| `run-cloud-push.sh` | 连接真实 Polaris，验证 Pushgateway 接收 v2 PUT |
 | `cleanup.sh` | 停止中断运行的进程并清理其归属的远端资源 |
 | `pack-logs.sh` | 打包全部运行记录，便于从云端回传 |
 | `build-materials.sh` | 交叉编译示例与场景二进制并生成云端物料包 |
@@ -34,7 +34,7 @@
 | --- | --- | --- | --- |
 | `go test` | 进程内 mock gRPC 注册中心 | `httptest` fixture | 真实 SDK 插件，本地 Pull 端口或 Pushgateway 协议接收端 |
 | `run-local-pull.sh` | 真实 Polaris | 真实示例二进制 | 真实主调端 `GET /metrics` |
-| `run-cloud-push.sh` | 真实 Polaris | 真实示例二进制 | v2 Pushgateway 的本次运行回执 |
+| `run-cloud-push.sh` | 真实 Polaris | 真实示例二进制 | Pushgateway 已接收的本次运行批次记录 |
 
 真实运行脚本会验证注册、发现、AgentCard metadata、MCP metadata、MCP
 Service Contract 工具、A2A 单次与流式调用、MCP Tool 调用以及最终 v2 调用指标。
@@ -94,7 +94,7 @@ upstream_rq_min_timeout 20
 
 - `bash`、`curl`、`jq`、`awk` 和 `ps`。
 - ZIP 包需要 `unzip`。
-- 可访问 Polaris 和支持 v2 持久接收回执的 Pushgateway。
+- 可访问 Polaris 和支持现有 v2 分组路径的 Pushgateway。
 - 不需要 Go 工具链。
 
 ## Polaris 配置
@@ -258,27 +258,28 @@ POLARIS_SERVER=<polaris-host> \
 增加 `--scenario mixed` 可以通过 Pushgateway 验证同一组失败和耗时场景。
 
 脚本用本次运行的独立归属标记创建两个 Polaris 服务，再启动提供方和主调端。
-本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。收到匹配的持久回执后，
-原始正文和批次元数据会写到 `push-receipts/`。同批重投只累计一次，跨完成分钟的
-样本也会合并到本次运行的类型指标文件中。
+本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。网关返回 HTTP 200 或 202 后，
+将原始正文和批次元数据写到 `push-receipts/`。
+同批重投只累计一次，跨完成分钟的样本也会合并到本次运行的类型指标文件中。
+这些记录只验证转发正文和 HTTP 接收，不证明持久化。
 
-目标网关需提供以下 v2 写入路径。
+目标网关需提供以下现有分组写入路径。
 
 ```text
-PUT /metrics/v2/job/polaris-client/callee_instance_type/agent
-PUT /metrics/v2/job/polaris-client/callee_instance_type/mcp
+PUT /metrics/job/polaris-client/callee_instance_type/agent
+PUT /metrics/job/polaris-client/callee_instance_type/mcp
 ```
 
-持久接收成功后，网关应返回 HTTP 200 或 202，并在
-`X-Polaris-Metrics-Accepted-Batch-ID` 中返回请求的批次号。网关开启写鉴权时，
-通过 `PUSHGATEWAY_TOKEN` 为转发的 PUT 配置 Bearer Token。
+网关返回 HTTP 200 或 202 即视为接收成功。网关开启写鉴权时，通过
+`PUSHGATEWAY_TOKEN` 为转发的 PUT 配置 Bearer Token。
 
 默认场景下，每类有两组序列、14 个样本。Agent 对应 `SendMessage` 和
 `SendStreamingMessage`。MCP 对应 `tools/call` 的 `get_weather` 和 `add`。
 每组应有一次总数、一次成功、零次 4xx、零次 5xx 和大于零的耗时。mixed 场景
 每类有四组序列、28 个样本。
 
-回执用于核对网关收到的指标。Barad 查数使用回执中的命名空间、服务和完成分钟单独验证。
+已接收批次记录用于核对网关收到的指标。持久化和 Barad 查数使用记录中的命名空间、
+服务和完成分钟单独验证。
 
 ## 服务名与清理
 
@@ -317,7 +318,7 @@ integration/monitoring/.logs/<run-id>-<mode>/
 - `run.log`
 - Agent、MCP 和 caller 进程日志
 - Polaris 实例和 MCP Contract 响应
-- Pull 快照，或 Push 原始回执及汇总指标
+- Pull 快照，或 Push 已接收批次记录及汇总指标
 - 指标验证输出
 - 不包含 Token 的 `state.env` 和 `processes.tsv`
 

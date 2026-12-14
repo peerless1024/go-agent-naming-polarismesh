@@ -291,22 +291,12 @@ func TestPushCallMetrics(t *testing.T) {
 				return
 			}
 			if len(body) > 0 {
-				path := r.URL.Path
-				// The monitoring relay accepts the published SDK's original v2 URL
-				// and forwards both SDK versions to the durable gateway endpoint.
-				if r.Header.Get("X-Polaris-Metrics-Version") == "2" {
-					const oldPath = "/metrics/job/polaris-client/callee_instance_type/"
-					if strings.HasPrefix(path, oldPath) {
-						path = "/metrics/v2/job/polaris-client/callee_instance_type/" + strings.TrimPrefix(path, oldPath)
-					}
-				}
 				select {
-				case received <- pushBatchRequest{path: path, headers: r.Header.Clone(), body: body}:
+				case received <- pushBatchRequest{path: r.URL.Path, headers: r.Header.Clone(), body: body}:
 				default:
 					t.Error("Pushgateway test fixture ran out of capture space")
 				}
 			}
-			w.Header().Set("X-Polaris-Metrics-Accepted-Batch-ID", r.Header.Get("X-Polaris-Metrics-Batch-ID"))
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -362,10 +352,10 @@ func TestPushCallMetrics(t *testing.T) {
 			t.Fatalf("Pushgateway accepted %d nonempty batches, want MCP, Agent, and microservice", len(batches))
 		}
 	}
-	require.Contains(t, batches, "/metrics/v2/job/polaris-client/callee_instance_type/mcp")
-	require.Contains(t, batches, "/metrics/v2/job/polaris-client/callee_instance_type/agent")
-	mcpBatch := batches["/metrics/v2/job/polaris-client/callee_instance_type/mcp"]
-	agentBatch := batches["/metrics/v2/job/polaris-client/callee_instance_type/agent"]
+	require.Contains(t, batches, "/metrics/job/polaris-client/callee_instance_type/mcp")
+	require.Contains(t, batches, "/metrics/job/polaris-client/callee_instance_type/agent")
+	mcpBatch := batches["/metrics/job/polaris-client/callee_instance_type/mcp"]
+	agentBatch := batches["/metrics/job/polaris-client/callee_instance_type/agent"]
 	requireV2Batch(t, mcpBatch, sdkContextID, mcpKey, records[mcpKey])
 	requireV2Batch(t, agentBatch, sdkContextID, agentKey, records[agentKey])
 	require.Contains(t, batches, legacyPath)

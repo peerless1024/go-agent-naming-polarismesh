@@ -1011,20 +1011,20 @@ poll_push_metrics() {
                     verify_mixed_push_metrics "${agent_file}" agent &&
                         verify_mixed_push_metrics "${mcp_file}" mcp
                 } > "${last_error}" 2>&1; then
-                    log_ok "Agent and MCP metrics verified from durable Pushgateway receipts"
+                    log_ok "Agent and MCP metrics verified from batches accepted by Pushgateway"
                     return 0
                 fi
             elif {
                 verify_push_metrics "${agent_file}" agent 2 &&
                     verify_push_metrics "${mcp_file}" mcp 2
             } > "${last_error}" 2>&1; then
-                log_ok "Agent and MCP metrics verified from durable Pushgateway receipts"
+                log_ok "Agent and MCP metrics verified from batches accepted by Pushgateway"
                 return 0
             fi
         fi
         sleep 1
     done
-    log_err "timed out verifying the run's Pushgateway receipts"
+    log_err "timed out verifying the run's accepted Pushgateway batches"
     cat "${last_error}" >&2 || true
     tail -n 40 "${RUN_DIR}/push-relay.log" >&2 || true
     return 1

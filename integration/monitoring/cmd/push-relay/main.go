@@ -7,7 +7,7 @@
  * trpc-agent-naming-polarismesh is licensed under the Apache License Version 2.0.
  */
 
-// Package main forwards a monitoring run's v2 PUTs and records durable receipts.
+// Package main forwards a monitoring run's v2 PUTs and records batches accepted by the gateway.
 package main
 
 import (
@@ -37,14 +37,12 @@ import (
 )
 
 const (
-	groupPath     = "/metrics/v2/job/polaris-client/callee_instance_type/"
-	oldGroupPath  = "/metrics/job/polaris-client/callee_instance_type/"
+	groupPath     = "/metrics/job/polaris-client/callee_instance_type/"
 	legacyPath    = "/metrics/job/polaris-client/instance"
 	versionHeader = "X-Polaris-Metrics-Version"
 	contextHeader = "X-Polaris-Metrics-SDK-Context-ID"
 	batchHeader   = "X-Polaris-Metrics-Batch-ID"
 	minuteHeader  = "X-Polaris-Metrics-Completed-Minute"
-	receiptHeader = "X-Polaris-Metrics-Accepted-Batch-ID"
 	maxBody       = 16 << 20
 )
 
@@ -133,9 +131,6 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	instanceType, matchesPath := strings.CutPrefix(r.URL.Path, groupPath)
-	if !matchesPath {
-		instanceType, matchesPath = strings.CutPrefix(r.URL.Path, oldGroupPath)
-	}
 	service, validType := p.services[instanceType]
 	minute, err := strconv.ParseInt(r.Header.Get(minuteHeader), 10, 64)
 	batch := receipt{SDKContextID: r.Header.Get(contextHeader), BatchID: r.Header.Get(batchHeader),
@@ -165,11 +160,10 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := p.record(batch); err != nil {
-		log.Printf("record %s receipt: %v", instanceType, err)
-		http.Error(w, "cannot record gateway receipt", http.StatusServiceUnavailable)
+		log.Printf("record %s batch: %v", instanceType, err)
+		http.Error(w, "cannot record accepted gateway batch", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set(receiptHeader, batch.BatchID)
 	w.WriteHeader(status)
 }
 
@@ -193,12 +187,9 @@ func (p *relay) forward(ctx context.Context, headers http.Header, batch receipt,
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusAccepted:
-		if resp.Header.Get(receiptHeader) != batch.BatchID {
-			return http.StatusBadGateway, fmt.Errorf("upstream HTTP %d has no matching durable receipt", resp.StatusCode)
-		}
 		return resp.StatusCode, nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
-		return http.StatusBadGateway, fmt.Errorf("upstream does not serve the v2 endpoint (HTTP %d)", resp.StatusCode)
+		return http.StatusBadGateway, fmt.Errorf("upstream does not serve the metrics endpoint (HTTP %d)", resp.StatusCode)
 	default:
 		status := resp.StatusCode
 		if status < http.StatusBadRequest {

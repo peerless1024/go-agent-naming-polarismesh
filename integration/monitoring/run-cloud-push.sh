@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the real Agent and MCP examples against Polaris and verify that the
-# caller receives durable acknowledgements for separate Agent and MCP v2 batches.
+# gateway accepts separate Agent and MCP v2 batches from the caller.
 
 set -euo pipefail
 
@@ -14,7 +14,7 @@ Usage: ./run-cloud-push.sh --pushgateway-address URL [options]
 
 Uses packaged binaries when ./bin exists. Registers one real Agent and one
 real MCP Server in Polaris, invokes them through the real A2A resolver and MCP
-pool, then verifies the v2 batches acknowledged by the remote Pushgateway.
+pool, then verifies the v2 batches accepted by the remote Pushgateway.
 
 Example:
   POLARIS_SERVER=<host> \

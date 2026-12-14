@@ -20,7 +20,7 @@ MCP Server exposes the deterministic `get_weather` and `add` tools.
 | `fixtures_test.go` | Loopback Agent, MCP, microservice, and mock Polaris fixtures |
 | `lib.sh` | Shared remote setup, process, metric, cleanup, and archive helpers |
 | `run-local-pull.sh` | Real Polaris verification through the caller's pull `/metrics` endpoint |
-| `run-cloud-push.sh` | Real Polaris and v2 delivery verified from Pushgateway receipts |
+| `run-cloud-push.sh` | Real Polaris and v2 PUTs accepted by Pushgateway |
 | `cleanup.sh` | Stops an interrupted run and removes its owned remote resources |
 | `pack-logs.sh` | Packages all recorded runs for transfer from a cloud host |
 | `build-materials.sh` | Cross-compiles example and scenario binaries and builds a cloud bundle |
@@ -34,7 +34,7 @@ MCP Server exposes the deterministic `get_weather` and `add` tools.
 | --- | --- | --- | --- |
 | `go test` | In-process mock gRPC registry | `httptest` fixtures | Real SDK plugin with a local pull endpoint or Pushgateway-compatible receiver |
 | `run-local-pull.sh` | Real Polaris | Real example binaries | Real caller `GET /metrics` |
-| `run-cloud-push.sh` | Real Polaris | Real example binaries | Run-specific receipts from a v2 Pushgateway |
+| `run-cloud-push.sh` | Real Polaris | Real example binaries | Run-specific records of PUTs accepted by Pushgateway |
 
 The real runners verify registration, discovery, AgentCard metadata, MCP
 metadata, MCP Service Contract tools, A2A unary and streaming calls, MCP tool
@@ -100,7 +100,7 @@ The cloud bundle requires:
 
 - `bash`, `curl`, `jq`, `awk`, and `ps`.
 - `unzip` when the bundle is a ZIP archive.
-- Network access to Polaris and a Pushgateway configured for durable v2 receipts.
+- Network access to Polaris and a Pushgateway that accepts the existing v2 group paths.
 - No Go toolchain.
 
 ## Polaris Configuration
@@ -274,20 +274,20 @@ Pushgateway.
 The runner creates two Polaris services with a unique owner marker and starts
 the providers and the caller. Its loopback relay forwards the caller's actual
 v2 PUTs to the configured gateway. It records the original body and batch
-metadata in `push-receipts/` after receiving a matching durable receipt.
+metadata in `push-receipts/` after the gateway returns HTTP 200 or 202.
 Retried batches contribute once to the per-type metrics files, including when
-calls span two completion minutes.
+calls span two completion minutes. These records verify the forwarded payloads
+and HTTP acceptance. They do not prove durable persistence.
 
-The remote gateway must expose these v2 endpoints:
+The remote gateway must expose these existing group paths:
 
 ```text
-PUT /metrics/v2/job/polaris-client/callee_instance_type/agent
-PUT /metrics/v2/job/polaris-client/callee_instance_type/mcp
+PUT /metrics/job/polaris-client/callee_instance_type/agent
+PUT /metrics/job/polaris-client/callee_instance_type/mcp
 ```
 
-Each accepted response is HTTP 200 or 202 with
-`X-Polaris-Metrics-Accepted-Batch-ID` equal to the request's batch ID.
-Optionally set `PUSHGATEWAY_TOKEN` to send a bearer token on forwarded PUTs.
+Each accepted response is HTTP 200 or 202. Optionally set
+`PUSHGATEWAY_TOKEN` to send a bearer token on forwarded PUTs.
 
 In the default scenario each metrics file contains 14 samples across two
 series. Agent uses `SendMessage` and `SendStreamingMessage`. MCP uses
@@ -295,9 +295,9 @@ series. Agent uses `SendMessage` and `SendStreamingMessage`. MCP uses
 total, one success, zero 4xx, zero 5xx, and positive durations. In mixed
 mode each file contains four series and 28 samples.
 
-The receipt check verifies gateway delivery and payloads. Verify Barad
-queries separately using the test namespace, services and completion minutes
-from the receipts.
+The accepted-batch records verify gateway HTTP delivery and payloads. Verify
+persistence and Barad queries separately using the test namespace, services,
+and completion minutes from the records.
 
 ## Service Names and Cleanup
 
@@ -337,7 +337,7 @@ Important artifacts include:
 - `run.log`
 - Agent, MCP, and caller process logs
 - Polaris instance and MCP Contract responses
-- Pull snapshots or Push receipts and their aggregated metrics
+- Pull snapshots or accepted Push batch records and their aggregated metrics
 - Metric verification output
 - `state.env` and `processes.tsv` without tokens
 
@@ -398,11 +398,11 @@ and the default verification timeout is 90 seconds.
 
 Confirm:
 
-- The v2 endpoint is reachable and the gateway's shared storage is ready.
+- The group paths are reachable and the gateway accepts PUT requests.
 - The SDK can write to it without authentication, or an authenticated proxy is
   used.
 - The two v2 group paths return HTTP 200 after the first push interval.
-- Inspect `push-relay.log` for HTTP errors and missing durable receipts.
+- Inspect `push-relay.log` for forwarding and HTTP errors.
 
 ## Related Documentation
 

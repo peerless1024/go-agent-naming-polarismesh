@@ -463,11 +463,12 @@ duration. Durations use decimal milliseconds. MCP keeps
 `callee_instance_type=agent` with an empty Tool label.
 
 In `push` mode, MCP and Agent use separate
-`/metrics/v2/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
+`/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
 batch carries the v2 version, SDK context ID, batch ID, and UTC completion minute
-headers. A gateway confirms durable acceptance by returning the same ID in
-`X-Polaris-Metrics-Accepted-Batch-ID` with HTTP 200 or 202. Ordinary
-microservice, rate-limit, and circuit-breaker metrics keep the v1 path.
+headers. The SDK treats HTTP 200 or 202 as acceptance. Durable persistence,
+cross-replica deduplication, and Barad aggregation remain gateway-side
+responsibilities. Ordinary microservice, rate-limit, and circuit-breaker
+metrics keep the v1 instance path.
 
 ## Polaris APIs
 

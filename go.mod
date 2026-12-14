@@ -4,7 +4,7 @@ go 1.21
 
 replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537
 
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261214085638-b72ea833d0cd
+replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261214091214-615f974afff9
 
 replace trpc.group/trpc-go/trpc-mcp-go => github.com/peerless1024/trpc-mcp-go v0.0.0-20261214085638-5d41695a8710
 

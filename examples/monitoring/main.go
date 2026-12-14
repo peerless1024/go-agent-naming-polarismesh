@@ -83,7 +83,7 @@ func run(ctx context.Context, opts options) error {
 	}
 	defer sdk.Destroy()
 	if prom.Type == "push" {
-		log.Printf("Push v2: check MCP and Agent PUTs under /metrics/v2/job/polaris-client/callee_instance_type/{mcp,agent}; SDK context=%s",
+		log.Printf("Push v2: check MCP and Agent PUTs under /metrics/job/polaris-client/callee_instance_type/{mcp,agent}; SDK context=%s",
 			sdk.GetValueContext().GetClientId())
 	}
 

@@ -405,10 +405,10 @@ SDKContext。各自的 `Close` 最多等一秒发送已接受的样本，超时�
 `callee_instance_type=agent`，Tool 标签为空。
 
 Push 模式下 MCP 和 Agent 分别使用
-`/metrics/v2/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
-携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。网关持久接收后返回
-HTTP 200 或 202，并在 `X-Polaris-Metrics-Accepted-Batch-ID` 中确认原批次号。
-普通微服务、限流和熔断指标继续使用 v1 路径。
+`/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
+携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。SDK 将 HTTP 200 或 202
+视为接收成功。持久化、跨副本去重和 Barad 聚合由网关侧负责。普通微服务、限流和
+熔断指标继续使用 v1 实例路径。
 
 ## 北极星 API
 

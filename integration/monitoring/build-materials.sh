@@ -189,8 +189,8 @@ are optional. Set POLARIS_TOKEN, POLARIS_SERVICE_TOKEN, and
 POLARIS_CONSOLE_TOKEN only when the target environment enables authentication.
 
 The run scripts remove the Polaris services confirmed to belong to the run.
-Use --keep-remote to retain them. The push runner keeps the gateway receipts
-and the corresponding metrics files in the run logs.
+Use --keep-remote to retain them. The push runner keeps the accepted gateway
+batch records and the corresponding metrics files in the run logs.
 
 Interrupted run cleanup:
   ./cleanup.sh --latest

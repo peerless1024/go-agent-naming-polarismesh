@@ -24,17 +24,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRelayRecordsOnlyAcknowledgedRunBatches(t *testing.T) {
+func TestRelayRecordsOnlyAcceptedRunBatches(t *testing.T) {
 	var calls atomic.Int32
-	var ack atomic.Bool
+	var accept atomic.Bool
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Method != http.MethodPut || r.URL.EscapedPath() != "/base%2Fprefix"+groupPath+"mcp" ||
 			r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Errorf("unexpected forwarded request %s %s", r.Method, r.URL.EscapedPath())
 		}
-		if ack.Load() {
-			w.Header().Set(receiptHeader, r.Header.Get(batchHeader))
+		if !accept.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
 		w.WriteHeader(http.StatusAccepted)
 	}))
@@ -63,14 +64,13 @@ func TestRelayRecordsOnlyAcknowledgedRunBatches(t *testing.T) {
 		return res
 	}
 	path := groupPath + "mcp"
-	require.Equal(t, http.StatusBadGateway, send(path, "first", "60", batch("mcp", 0.25)).Code)
+	require.Equal(t, http.StatusServiceUnavailable, send(path, "first", "60", batch("mcp", 0.25)).Code)
 	_, err = os.Stat(snapshot)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	ack.Store(true)
+	accept.Store(true)
 	require.Equal(t, http.StatusBadRequest, send(path, "foreign", "60", batch("other-run", 0.25)).Code)
 	require.Equal(t, int32(1), calls.Load())
-	// The relay can adapt the previous SDK's URL while still requiring a v2 receipt upstream.
-	require.Equal(t, "first", send(oldGroupPath+"mcp", "first", "60", batch("mcp", 0.25)).Header().Get(receiptHeader))
+	require.Equal(t, http.StatusAccepted, send(path, "first", "60", batch("mcp", 0.25)).Code)
 	require.Equal(t, http.StatusAccepted, send(path, "first", "60", batch("mcp", 0.25)).Code)
 	require.Equal(t, http.StatusAccepted, send(path, "second", "120", batch("mcp", 1.5)).Code)
 	got, err := os.ReadFile(snapshot)
@@ -88,7 +88,7 @@ func TestRelayRecordsOnlyAcknowledgedRunBatches(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(run, "push-receipts"))
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
-	req := httptest.NewRequest(http.MethodDelete, oldGroupPath+"mcp", http.NoBody)
+	req := httptest.NewRequest(http.MethodDelete, groupPath+"mcp", http.NoBody)
 	recorder := httptest.NewRecorder()
 	relay.ServeHTTP(recorder, req)
 	require.Equal(t, http.StatusMethodNotAllowed, recorder.Code)

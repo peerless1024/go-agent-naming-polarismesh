@@ -60,12 +60,11 @@ go run ./examples/monitoring -config examples/monitoring/push.yaml
 ```
 
 Confirm that the gateway receives
-`PUT /metrics/v2/job/polaris-client/callee_instance_type/mcp` and
-`PUT /metrics/v2/job/polaris-client/callee_instance_type/agent`, each returning
-HTTP 200 or 202 with a matching `X-Polaris-Metrics-Accepted-Batch-ID` header.
-The request headers carry the v2 version, SDK context ID, batch ID, and UTC
-completion minute. Use the receipt and the exported Barad data to verify delivery
-and aggregation, respectively.
+`PUT /metrics/job/polaris-client/callee_instance_type/mcp` and
+`PUT /metrics/job/polaris-client/callee_instance_type/agent`, each returning
+HTTP 200 or 202. The request headers carry the v2 version, SDK context ID, batch
+ID, and UTC completion minute. This confirms HTTP acceptance only. Verify
+persistence and Barad aggregation separately.
 A successful application call, client startup, or absence of error logs does
 not prove delivery.
 
