@@ -184,6 +184,11 @@ Mixed failure and latency Pushgateway verification:
   ./run-cloud-push.sh --scenario mixed \
     --pushgateway-address http://<pushgateway>:9091
 
+Keep Push processes after remote acceptance:
+  POLARIS_SERVER=<host> \
+  ./run-cloud-push.sh --keep-processes \
+    --pushgateway-address http://<pushgateway>:9091
+
 Polaris authentication is disabled by default, so the three Polaris tokens
 are optional. Set POLARIS_TOKEN, POLARIS_SERVICE_TOKEN, and
 POLARIS_CONSOLE_TOKEN only when the target environment enables authentication.
@@ -192,6 +197,9 @@ The run scripts remove the Polaris services confirmed to belong to the run.
 Use --keep-remote to retain them. The push runner keeps the accepted gateway
 batch records and acceptance markers in the run logs. Metric content is
 validated by the local Go integration tests, not by the cloud runner.
+
+--keep-processes retains the Push processes and their services. Stop them with
+./cleanup.sh --run-id <id>-push before packaging the run logs.
 
 Interrupted run cleanup:
   ./cleanup.sh --latest

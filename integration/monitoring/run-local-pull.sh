@@ -36,6 +36,9 @@ if [[ "${SHOW_HELP}" == "true" ]]; then
     exit 0
 fi
 
+[[ "${KEEP_PROCESSES}" != "true" ]] ||
+    die "--keep-processes is only supported by run-cloud-push.sh"
+
 validate_common
 init_run pull
 resolve_binaries

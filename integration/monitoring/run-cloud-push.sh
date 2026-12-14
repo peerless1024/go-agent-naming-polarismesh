@@ -28,6 +28,11 @@ Mixed failure and latency scenario:
   POLARIS_SERVER=<host> \
   ./run-cloud-push.sh --scenario mixed \
     --pushgateway-address http://pushgateway.example:9091
+
+Keep the processes running after Pushgateway accepts both batches:
+  POLARIS_SERVER=<host> \
+  ./run-cloud-push.sh --keep-processes \
+    --pushgateway-address http://pushgateway.example:9091
 EOF
     common_usage
 }
@@ -36,6 +41,11 @@ parse_common_args "$@"
 if [[ "${SHOW_HELP}" == "true" ]]; then
     usage
     exit 0
+fi
+
+if [[ "${KEEP_PROCESSES}" == "true" ]]; then
+    require_bin nohup
+    KEEP_REMOTE=true
 fi
 
 validate_common

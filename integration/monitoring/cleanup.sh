@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stop processes and remove remote resources left by an interrupted monitoring
-# run. Tokens must be supplied through the environment.
+# Stop processes and remove remote resources left by an interrupted or retained
+# monitoring run. Tokens must be supplied through the environment.
 
 set -euo pipefail
 

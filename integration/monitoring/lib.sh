@@ -35,6 +35,7 @@ LOG_BASE="${LOG_BASE:-${MONITORING_SCRIPT_DIR}/.logs}"
 BIN_DIR="${BIN_DIR:-}"
 GO_BIN="${GO_BIN:-go}"
 KEEP_REMOTE=false
+KEEP_PROCESSES="${KEEP_PROCESSES:-false}"
 REMOTE_CLEANUP_DRY_RUN=false
 DEBUG=false
 SHOW_HELP=false
@@ -243,6 +244,10 @@ parse_common_args() {
                 KEEP_REMOTE=true
                 shift
                 ;;
+            --keep-processes)
+                KEEP_PROCESSES=true
+                shift
+                ;;
             --keep-pushgateway)
                 # Compatibility with older monitoring bundles.
                 shift
@@ -381,6 +386,7 @@ write_state() {
         printf 'OWNED_MCP=%q\n' "${OWNED_MCP}"
         printf 'PUSHGATEWAY_ADDRESS=%q\n' "${PUSHGATEWAY_ADDRESS}"
         printf 'KEEP_REMOTE=%q\n' "${KEEP_REMOTE}"
+        printf 'KEEP_PROCESSES=%q\n' "${KEEP_PROCESSES}"
     } > "${STATE_FILE}.tmp" && mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
 }
 
@@ -626,14 +632,25 @@ start_process() {
     local role="$1"
     local log_file="$2"
     shift 2
-    local pid start_time command
-    (
-        cd "${RUN_DIR}"
-        exec "$@"
-    ) > "${log_file}" 2>&1 &
+    local pid start_time command attempt
+    if [[ "${KEEP_PROCESSES}" == "true" ]]; then
+        (
+            cd "${RUN_DIR}"
+            exec nohup "$@" </dev/null
+        ) > "${log_file}" 2>&1 &
+    else
+        (
+            cd "${RUN_DIR}"
+            exec "$@"
+        ) > "${log_file}" 2>&1 &
+    fi
     pid=$!
-    start_time="$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)"
-    command="$(ps -p "${pid}" -o command= 2>/dev/null | xargs || true)"
+    for attempt in $(seq 1 40); do
+        start_time="$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)"
+        command="$(ps -p "${pid}" -o command= 2>/dev/null | xargs || true)"
+        [[ -n "${start_time}" && -n "${command}" ]] && break
+        sleep 0.05
+    done
     [[ -n "${start_time}" && -n "${command}" ]] ||
         die "cannot record ${role} process identity"
     record_process "${pid}" "${role}" "${log_file}" "${start_time}" "${command}"
@@ -1133,6 +1150,7 @@ archive_run() {
 on_exit() {
     local rc=$?
     local cleanup_failed=false
+    local index
     trap - EXIT
     set +e
     if [[ "${CLEANUP_DONE}" == "true" ]]; then
@@ -1140,17 +1158,28 @@ on_exit() {
     fi
     CLEANUP_DONE=true
 
-    if ! stop_all_processes; then
-        cleanup_failed=true
-    elif [[ "${KEEP_REMOTE}" != "true" ]]; then
-        if ! cleanup_remote_resources; then
-            cleanup_failed=true
+    if [[ "${KEEP_PROCESSES}" == "true" ]]; then
+        KEEP_REMOTE=true
+        for ((index = 0; index < ${#PROCESS_PIDS[@]}; index++)); do
+            log_warn "process retained: role=${PROCESS_ROLES[index]} pid=${PROCESS_PIDS[index]} log=${PROCESS_LOGS[index]}"
+        done
+        if [[ -n "${OWNED_AGENT}${OWNED_MCP}" ]]; then
+            log_warn "remote services retained in ${NAMESPACE}: ${OWNED_AGENT} ${OWNED_MCP}"
         fi
-    elif [[ -n "${OWNED_AGENT}${OWNED_MCP}" ]]; then
-        log_warn "remote services retained in ${NAMESPACE}: ${OWNED_AGENT} ${OWNED_MCP}"
+        log_warn "stop retained processes and clean resources with: ./cleanup.sh --run-id ${RUN_ID}-${MONITORING_MODE}"
+    else
+        if ! stop_all_processes; then
+            cleanup_failed=true
+        elif [[ "${KEEP_REMOTE}" != "true" ]]; then
+            if ! cleanup_remote_resources; then
+                cleanup_failed=true
+            fi
+        elif [[ -n "${OWNED_AGENT}${OWNED_MCP}" ]]; then
+            log_warn "remote services retained in ${NAMESPACE}: ${OWNED_AGENT} ${OWNED_MCP}"
+        fi
+        archive_run || cleanup_failed=true
     fi
 
-    archive_run || cleanup_failed=true
     if [[ "${rc}" -eq 0 && "${cleanup_failed}" == "true" ]]; then
         rc=1
     fi
@@ -1182,6 +1211,7 @@ Common options:
   --log-dir DIR               Log directory
   --bin-dir DIR               Directory containing packaged binaries
   --keep-remote               Keep the services created by this run
+  --keep-processes            Keep Push processes running and retain their services
   --debug                     Enable provider debug logs
 
 Tokens are optional because Polaris authentication is disabled by default.
