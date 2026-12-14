@@ -463,10 +463,11 @@ duration. Durations use decimal milliseconds. MCP keeps
 `callee_instance_type=agent` with an empty Tool label.
 
 In `push` mode, MCP and Agent use separate
-`/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
+`/metrics/v2/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
 batch carries the v2 version, SDK context ID, batch ID, and UTC completion minute
-headers. Ordinary microservice, rate-limit, and circuit-breaker metrics keep the
-v1 path.
+headers. A gateway confirms durable acceptance by returning the same ID in
+`X-Polaris-Metrics-Accepted-Batch-ID` with HTTP 200 or 202. Ordinary
+microservice, rate-limit, and circuit-breaker metrics keep the v1 path.
 
 ## Polaris APIs
 
@@ -516,7 +517,11 @@ This feature branch pins three commits through remote `replace` directives in
 `go.mod` for the `trpc-a2a-go/v2` completion observer, the polaris-go v2
 metrics, and the `trpc-mcp-go` request method context. Applications consuming
 this branch must copy all three directives to their main `go.mod` or `go.work`
-until the corresponding upstream versions are available.
+until the corresponding upstream versions are available. To test unpublished
+fixes together, use a local `go.work` with the adapter under `use` and
+workspace `replace` directives for the three dependency checkouts, or use a
+copy of the adapter's `go.mod` through `-modfile` with the same replacements.
+Run those builds with the matching v2 gateway.
 
 The generic naming adapter is pinned to `trpc-naming-polarismesh v1.1.0`. There
 are no filesystem replacements.

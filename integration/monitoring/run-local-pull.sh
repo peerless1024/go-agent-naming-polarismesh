@@ -22,6 +22,10 @@ Example:
 
 When Polaris authentication is enabled, also set POLARIS_TOKEN,
 POLARIS_SERVICE_TOKEN, and POLARIS_CONSOLE_TOKEN.
+
+Mixed failure and latency scenario:
+  POLARIS_SERVER=<host> \
+  ./run-local-pull.sh --scenario mixed
 EOF
     common_usage
 }

@@ -20,10 +20,13 @@ MCP Server exposes the deterministic `get_weather` and `add` tools.
 | `fixtures_test.go` | Loopback Agent, MCP, microservice, and mock Polaris fixtures |
 | `lib.sh` | Shared remote setup, process, metric, cleanup, and archive helpers |
 | `run-local-pull.sh` | Real Polaris verification through the caller's pull `/metrics` endpoint |
-| `run-cloud-push.sh` | Real Polaris and Pushgateway verification through the two v2 groups |
+| `run-cloud-push.sh` | Real Polaris and v2 delivery verified from Pushgateway receipts |
 | `cleanup.sh` | Stops an interrupted run and removes its owned remote resources |
 | `pack-logs.sh` | Packages all recorded runs for transfer from a cloud host |
-| `build-materials.sh` | Cross-compiles the three example binaries and builds a cloud bundle |
+| `build-materials.sh` | Cross-compiles example and scenario binaries and builds a cloud bundle |
+| `scenario.sh` | Mixed failure and latency scenario helpers |
+| `cmd/scenario-endpoints/` | Scenario-aware Agent and MCP endpoints registered in real Polaris |
+| `cmd/scenario-caller/` | Caller that drives fast, slow, 403, 503, and tool-error cases |
 
 ## What Each Layer Proves
 
@@ -31,7 +34,7 @@ MCP Server exposes the deterministic `get_weather` and `add` tools.
 | --- | --- | --- | --- |
 | `go test` | In-process mock gRPC registry | `httptest` fixtures | Real SDK plugin with a local pull endpoint or Pushgateway-compatible receiver |
 | `run-local-pull.sh` | Real Polaris | Real example binaries | Real caller `GET /metrics` |
-| `run-cloud-push.sh` | Real Polaris | Real example binaries | Real Pushgateway v2 groups |
+| `run-cloud-push.sh` | Real Polaris | Real example binaries | Run-specific receipts from a v2 Pushgateway |
 
 The real runners verify registration, discovery, AgentCard metadata, MCP
 metadata, MCP Service Contract tools, A2A unary and streaming calls, MCP tool
@@ -39,6 +42,50 @@ calls, and the resulting v2 call metrics.
 
 They do not verify production Pushgateway persistence, Barad ingestion,
 retention, deduplication, or a production monitoring pipeline.
+
+## Metric Semantics
+
+All seven v2 metrics are aggregated per label group and collection window.
+Windows are sealed and reset after each pull or push cycle, so the values are
+not cumulative across intervals.
+
+| Metric | Meaning |
+| --- | --- |
+| `upstream_rq_total` | Number of logical calls in the group |
+| `upstream_rq_success` | Calls whose SDK result status is success |
+| `upstream_rq_4xx` | Calls whose actual HTTP status is 400 through 499 |
+| `upstream_rq_5xx` | Calls whose actual HTTP status is 500 through 599 |
+| `upstream_rq_timeout` | Sum of all valid call durations in the group |
+| `upstream_rq_max_timeout` | Maximum single-call duration in the group |
+| `upstream_rq_min_timeout` | Minimum single-call duration in the group |
+
+Despite its historical name, `upstream_rq_timeout` is **total duration**, not
+a timeout counter. All three duration metrics are exported as fractional
+milliseconds.
+
+For two successful calls taking 20 ms and 120 ms in the same label group:
+
+```text
+upstream_rq_total       2
+upstream_rq_success     2
+upstream_rq_timeout     140
+upstream_rq_max_timeout 120
+upstream_rq_min_timeout 20
+```
+
+For one call taking 40 ms, total, maximum, and minimum duration are all 40.
+
+Status classification uses the actual HTTP status, not the business return
+code:
+
+- HTTP 403: `total=1`, `success=0`, `4xx=1`, `5xx=0`.
+- HTTP 503: `total=1`, `success=0`, `4xx=0`, `5xx=1`.
+- HTTP 200 with an MCP `isError=true` result: `total=1`, `success=0`,
+  `4xx=0`, `5xx=0`.
+
+Only non-nil, non-negative delays are valid duration samples. A group without
+valid duration samples exports `upstream_rq_timeout=0` and omits the maximum
+and minimum duration series.
 
 ## Prerequisites
 
@@ -53,7 +100,7 @@ The cloud bundle requires:
 
 - `bash`, `curl`, `jq`, `awk`, and `ps`.
 - `unzip` when the bundle is a ZIP archive.
-- Network access to Polaris and the target Pushgateway.
+- Network access to Polaris and a Pushgateway configured for durable v2 receipts.
 - No Go toolchain.
 
 ## Polaris Configuration
@@ -128,6 +175,37 @@ Useful options:
 
 Use `--keep-remote` when the services must remain available for inspection.
 
+## Mixed Failure and Latency Scenario
+
+Use `--scenario mixed` to keep the real Polaris registration, discovery, A2A
+resolver, MCP pool, and v2 metrics path while making endpoint responses
+deterministic:
+
+```bash
+POLARIS_SERVER=<polaris-host> \
+./integration/monitoring/run-local-pull.sh --scenario mixed
+```
+
+The scenario performs:
+
+- Two successful Agent `SendMessage` calls with fast and slow responses.
+- One successful Agent `SendStreamingMessage` call.
+- One Agent HTTP 403 and one Agent HTTP 503.
+- Two successful MCP `search` calls with fast and slow responses.
+- One MCP `search` HTTP 403 and one MCP `search` HTTP 503.
+- One MCP `lookup` call that returns HTTP 200 with `isError=true`.
+
+Pull verification expects exactly eight series and 56 samples. The two
+multi-call success groups must satisfy:
+
+```text
+upstream_rq_timeout > upstream_rq_max_timeout
+upstream_rq_max_timeout > upstream_rq_min_timeout
+upstream_rq_timeout >= upstream_rq_max_timeout + upstream_rq_min_timeout
+```
+
+Single-call groups must report equal total, maximum, and minimum duration.
+
 ### Pull Pass Criteria
 
 The pull endpoint must contain exactly four call series and 28 call samples:
@@ -190,57 +268,36 @@ POLARIS_SERVER=<polaris-host> \
   --pushgateway-address http://<pushgateway>:9091
 ```
 
-The runner:
+Add `--scenario mixed` to exercise the same failure and latency cases through
+Pushgateway.
 
-1. Deletes the existing Agent and MCP v2 Pushgateway groups to avoid stale
-   samples.
-2. Starts the real Agent and MCP example binaries.
-3. Runs the real monitoring caller in push mode.
-4. Reads both groups back from Pushgateway.
-5. Verifies the expected metrics and labels.
-6. Stops the processes, removes the owned Polaris services, and removes both
-   Pushgateway groups by default.
+The runner creates two Polaris services with a unique owner marker and starts
+the providers and the caller. Its loopback relay forwards the caller's actual
+v2 PUTs to the configured gateway. It records the original body and batch
+metadata in `push-receipts/` after receiving a matching durable receipt.
+Retried batches contribute once to the per-type metrics files, including when
+calls span two completion minutes.
 
-Use `--keep-remote` and `--keep-pushgateway` when the resources must remain
-available for inspection.
-
-### Push Pass Criteria
-
-The following Pushgateway groups must return HTTP 200:
+The remote gateway must expose these v2 endpoints:
 
 ```text
-/metrics/job/polaris-client/callee_instance_type/agent
-/metrics/job/polaris-client/callee_instance_type/mcp
+PUT /metrics/v2/job/polaris-client/callee_instance_type/agent
+PUT /metrics/v2/job/polaris-client/callee_instance_type/mcp
 ```
 
-The Agent group must contain two series:
+Each accepted response is HTTP 200 or 202 with
+`X-Polaris-Metrics-Accepted-Batch-ID` equal to the request's batch ID.
+Optionally set `PUSHGATEWAY_TOKEN` to send a bearer token on forwarded PUTs.
 
-```text
-SendMessage
-SendStreamingMessage
-```
+In the default scenario each metrics file contains 14 samples across two
+series. Agent uses `SendMessage` and `SendStreamingMessage`. MCP uses
+`tools/call` with tools `get_weather` and `add`. Each series reports one
+total, one success, zero 4xx, zero 5xx, and positive durations. In mixed
+mode each file contains four series and 28 samples.
 
-The MCP group must contain two series:
-
-```text
-tools/call, callee_tool="get_weather"
-tools/call, callee_tool="add"
-```
-
-Each group must contain 14 samples: two series multiplied by seven metrics.
-The real example makes successful calls only, so each series must report one
-total, one success, zero 4xx, zero 5xx, and positive durations.
-
-The local regression suite additionally verifies the v2 PUT headers against a
-Pushgateway-compatible receiver. The real cloud runner proves delivery and
-content through the actual group paths; it does not capture the original PUT
-headers after Pushgateway accepts them.
-
-`PUSHGATEWAY_TOKEN` is optional and is used only when the script reads or
-deletes Pushgateway groups. The current caller configuration sends pushes to
-the configured address without an authentication header. A Pushgateway that
-requires authenticated writes needs an authenticated proxy or an SDK config
-extension.
+The receipt check verifies gateway delivery and payloads. Verify Barad
+queries separately using the test namespace, services and completion minutes
+from the receipts.
 
 ## Service Names and Cleanup
 
@@ -254,9 +311,9 @@ gan-monitor-<run-id>-mcp
 The namespace defaults to `go-agent-naming-examples`. The run ID defaults to
 the current timestamp and can be set with `--run-id`.
 
-Services are created with an owner marker. Cleanup refuses to delete a service
-with another owner or with instances that do not identify as the expected
-Agent or MCP service.
+Each run records its confirmed service ownership and uses a unique MCP
+Contract version. Cleanup checks the owner marker again and targets only that
+run's Contract version.
 
 The run scripts clean up automatically. For an interrupted run:
 
@@ -265,7 +322,7 @@ The run scripts clean up automatically. For an interrupted run:
 ./integration/monitoring/cleanup.sh --latest
 ```
 
-Use `--run-id <id>` to select a specific recorded run.
+Use `--run-id <id>-pull` or `--run-id <id>-push` to select a recorded run.
 
 ## Logs and Evidence
 
@@ -280,7 +337,7 @@ Important artifacts include:
 - `run.log`
 - Agent, MCP, and caller process logs
 - Polaris instance and MCP Contract responses
-- Pull or Pushgateway metric snapshots
+- Pull snapshots or Push receipts and their aggregated metrics
 - Metric verification output
 - `state.env` and `processes.tsv` without tokens
 
@@ -327,9 +384,9 @@ already occupied.
 ### MCP Contract is missing
 
 Confirm the Polaris deployment supports MCP Service Contract and the MCP
-Server logged a successful registration. The runner requires a type `mcp`,
-protocol `mcp-streamable-http`, version `1.0.0` contract with `get_weather`
-and `add`.
+Server logged a successful registration. The runner looks for the version
+recorded in `state.env`, protocol `mcp-streamable-http`, and tools
+`get_weather` and `add` or `search` and `lookup`, depending on the scenario.
 
 ### Pull metrics time out
 
@@ -341,11 +398,11 @@ and the default verification timeout is 90 seconds.
 
 Confirm:
 
-- The Pushgateway address is reachable from the cloud host.
+- The v2 endpoint is reachable and the gateway's shared storage is ready.
 - The SDK can write to it without authentication, or an authenticated proxy is
   used.
 - The two v2 group paths return HTTP 200 after the first push interval.
-- Existing groups were not protected from the initial cleanup DELETE.
+- Inspect `push-relay.log` for HTTP errors and missing durable receipts.
 
 ## Related Documentation
 

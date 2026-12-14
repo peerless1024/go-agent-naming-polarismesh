@@ -405,9 +405,10 @@ SDKContext。各自的 `Close` 最多等一秒发送已接受的样本，超时�
 `callee_instance_type=agent`，Tool 标签为空。
 
 Push 模式下 MCP 和 Agent 分别使用
-`/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
-携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。普通微服务、限流和熔断
-指标继续使用 v1 路径。
+`/metrics/v2/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
+携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。网关持久接收后返回
+HTTP 200 或 202，并在 `X-Polaris-Metrics-Accepted-Batch-ID` 中确认原批次号。
+普通微服务、限流和熔断指标继续使用 v1 路径。
 
 ## 北极星 API
 
@@ -449,6 +450,9 @@ New -> Prepare -> Serve -> 停止服务 -> Runtime.Close
 本功能分支在 `go.mod` 中通过三条远程 `replace` 固定 `trpc-a2a-go/v2` 完成观测、
 polaris-go v2 指标以及 `trpc-mcp-go` 请求方法 context 的提交。对应的上游版本发布前，
 下游应用使用本分支时需把这三条 `replace` 复制到自己的 `go.mod` 或 `go.work`。
+联调尚未发布的修复时，在临时 `go.work` 中用 `use` 指定适配器，再把三个模块分别
+`replace` 到本地工作区，或通过 `-modfile` 使用带同样替换的适配器 `go.mod` 副本。
+Push 联调需同时使用支持该协议的 v2 网关。
 
 通用 naming 适配层固定为 `trpc-naming-polarismesh v1.1.0`，不使用本地路径 replace。
 

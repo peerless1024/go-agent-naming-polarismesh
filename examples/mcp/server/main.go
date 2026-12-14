@@ -43,6 +43,7 @@ var (
 	mcpPath         string
 	timeout         time.Duration
 	debug           bool
+	servicePrepared bool
 )
 
 func main() {
@@ -86,11 +87,13 @@ func run(ctx context.Context) error {
 	}
 	defer sdk.Destroy()
 
-	admin, err := demo.EnsureMCPService(namespace, serviceName, server, consolePort, timeout)
-	if err != nil {
-		return err
+	if !servicePrepared {
+		admin, err := demo.EnsureMCPService(namespace, serviceName, server, consolePort, timeout)
+		if err != nil {
+			return err
+		}
+		defer admin.Close()
 	}
-	defer admin.Close()
 
 	cfg := adaptermcp.DefaultConfig()
 	cfg.Namespace = namespace
@@ -219,4 +222,5 @@ func initFlags() {
 	flag.StringVar(&mcpPath, "mcp-path", adaptermcp.DefaultStreamableHTTPPath, "MCP endpoint path")
 	flag.DurationVar(&timeout, "timeout", 10*time.Second, "Polaris and MCP timeout")
 	flag.BoolVar(&debug, "debug", false, "Enable debug logs")
+	flag.BoolVar(&servicePrepared, "service-prepared", false, "Use the MCP service already prepared by the monitoring runner")
 }

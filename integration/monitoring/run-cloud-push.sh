@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the real Agent and MCP examples against Polaris and verify that the
-# caller pushes separate Agent and MCP v2 groups to a real Pushgateway.
+# caller receives durable acknowledgements for separate Agent and MCP v2 batches.
 
 set -euo pipefail
 
@@ -14,7 +14,7 @@ Usage: ./run-cloud-push.sh --pushgateway-address URL [options]
 
 Uses packaged binaries when ./bin exists. Registers one real Agent and one
 real MCP Server in Polaris, invokes them through the real A2A resolver and MCP
-pool, then reads both Pushgateway v2 groups back and verifies their metrics.
+pool, then verifies the v2 batches acknowledged by the remote Pushgateway.
 
 Example:
   POLARIS_SERVER=<host> \
@@ -23,6 +23,11 @@ Example:
 
 When Polaris authentication is enabled, also set POLARIS_TOKEN,
 POLARIS_SERVICE_TOKEN, and POLARIS_CONSOLE_TOKEN.
+
+Mixed failure and latency scenario:
+  POLARIS_SERVER=<host> \
+  ./run-cloud-push.sh --scenario mixed \
+    --pushgateway-address http://pushgateway.example:9091
 EOF
     common_usage
 }
@@ -42,7 +47,7 @@ validate_common
 
 init_run push
 resolve_binaries
-reset_push_groups
+start_push_relay
 ensure_remote_resources
 write_runtime_config push
 start_providers

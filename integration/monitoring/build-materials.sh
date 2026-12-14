@@ -25,7 +25,7 @@ Options:
   -h, --help         Show this help
 
 The bundle contains the real Agent provider, MCP server, monitoring caller,
-runners, cleanup, and log packaging scripts. Tokens and runtime addresses are
+push relay, runners, cleanup, and log packaging scripts. Tokens and runtime addresses are
 not included.
 EOF
 }
@@ -142,8 +142,14 @@ build_binary "${bundle_dir}/bin/mcp-server" \
     ./examples/mcp/server
 build_binary "${bundle_dir}/bin/monitoring-caller" \
     ./examples/monitoring
+build_binary "${bundle_dir}/bin/scenario-endpoints" \
+    ./integration/monitoring/cmd/scenario-endpoints
+build_binary "${bundle_dir}/bin/scenario-caller" \
+    ./integration/monitoring/cmd/scenario-caller
+build_binary "${bundle_dir}/bin/push-relay" \
+    ./integration/monitoring/cmd/push-relay
 
-for script in lib.sh run-local-pull.sh run-cloud-push.sh cleanup.sh pack-logs.sh; do
+for script in lib.sh scenario.sh run-local-pull.sh run-cloud-push.sh cleanup.sh pack-logs.sh; do
     [[ -f "${SCRIPT_DIR}/${script}" ]] || die "missing script: ${script}"
     cp -p "${SCRIPT_DIR}/${script}" "${bundle_dir}/${script}"
 done
@@ -164,18 +170,27 @@ Local pull verification:
   POLARIS_SERVER=<host> \
   ./run-local-pull.sh
 
+Mixed failure and latency pull verification:
+  POLARIS_SERVER=<host> \
+  ./run-local-pull.sh --scenario mixed
+
 Cloud Pushgateway verification:
   POLARIS_SERVER=<host> \
   ./run-cloud-push.sh \
+    --pushgateway-address http://<pushgateway>:9091
+
+Mixed failure and latency Pushgateway verification:
+  POLARIS_SERVER=<host> \
+  ./run-cloud-push.sh --scenario mixed \
     --pushgateway-address http://<pushgateway>:9091
 
 Polaris authentication is disabled by default, so the three Polaris tokens
 are optional. Set POLARIS_TOKEN, POLARIS_SERVICE_TOKEN, and
 POLARIS_CONSOLE_TOKEN only when the target environment enables authentication.
 
-The run scripts remove their two uniquely named services and the two
-Pushgateway groups by default. Use --keep-remote or --keep-pushgateway when
-the resources must remain available for inspection.
+The run scripts remove the Polaris services confirmed to belong to the run.
+Use --keep-remote to retain them. The push runner keeps the gateway receipts
+and the corresponding metrics files in the run logs.
 
 Interrupted run cleanup:
   ./cleanup.sh --latest
@@ -215,6 +230,7 @@ required_files=(
     "README.md"
     "README.zh_CN.md"
     "lib.sh"
+    "scenario.sh"
     "lib/cleanup_common.sh"
     "run-local-pull.sh"
     "run-cloud-push.sh"
@@ -223,6 +239,9 @@ required_files=(
     "bin/agent-provider"
     "bin/mcp-server"
     "bin/monitoring-caller"
+    "bin/scenario-endpoints"
+    "bin/scenario-caller"
+    "bin/push-relay"
 )
 for relative in "${required_files[@]}"; do
     [[ -f "${bundle_dir}/${relative}" ]] || die "package is missing ${relative}"

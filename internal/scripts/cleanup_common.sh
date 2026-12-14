@@ -14,6 +14,11 @@ cleanup_init() {
     CLEANUP_FORCE=false
     CLEANUP_DELETE=false
     CLEANUP_SERVICE_OWNER="${CLEANUP_SERVICE_OWNER:-trpc-agent-naming-polarismesh-examples}"
+    CLEANUP_SERVICE_OWNER_KEY=examples.owner
+    CLEANUP_SERVICE_ALLOW_EMPTY_OWNER=true
+    CLEANUP_CONTRACT_NAME=""
+    CLEANUP_CONTRACT_PROTOCOL=""
+    CLEANUP_CONTRACT_VERSION=""
     CLEANUP_SKILL_OWNER="${CLEANUP_SKILL_OWNER:-trpc-agent-naming-polarismesh-examples}"
     CLEANUP_SERVICES=()
     CLEANUP_SERVICE_CONTRACTS=()
@@ -222,11 +227,10 @@ cleanup_get() {
     curl "${args[@]}" "${CLEANUP_CONSOLE}${path}"
 }
 
-cleanup_delete_service() {
+# Returns 2 for an absent service, 1 if ownership could not be verified.
+cleanup_verify_service_owner() {
     local service="$1"
-    local delete_contracts="${2:-false}"
     local response
-
     if ! response="$(cleanup_get /naming/v1/services "namespace=${CLEANUP_NAMESPACE}" "name=${service}")"; then
         echo "query service ${CLEANUP_NAMESPACE}/${service} failed" >&2
         return 1
@@ -239,20 +243,35 @@ cleanup_delete_service() {
         [.services[]? | select(.name == $service)] | length == 0
     ' >/dev/null 2>&1 <<<"${response}"; then
         echo "service already absent: ${CLEANUP_NAMESPACE}/${service}"
-        return 0
+        return 2
     fi
     if [[ -n "${CLEANUP_SERVICE_OWNER}" ]] && ! jq -e \
         --arg service "${service}" \
+        --arg owner_key "${CLEANUP_SERVICE_OWNER_KEY}" \
+        --argjson allow_empty "${CLEANUP_SERVICE_ALLOW_EMPTY_OWNER}" \
         --arg owner "${CLEANUP_SERVICE_OWNER}" '
         [.services[]? | select(
             .name == $service and
-            ((.metadata["examples.owner"] // "") == "" or
-             .metadata["examples.owner"] == $owner)
+            (($allow_empty and (.metadata[$owner_key] // "") == "") or
+             .metadata[$owner_key] == $owner)
         )] | length == 1
     ' >/dev/null 2>&1 <<<"${response}"; then
         echo "refuse to delete unowned service ${CLEANUP_NAMESPACE}/${service}: ${response}" >&2
         return 1
     fi
+
+    return 0
+}
+
+cleanup_delete_service() {
+    local service="$1"
+    local delete_contracts="${2:-false}"
+    local response ownership=0
+    cleanup_verify_service_owner "${service}" || ownership=$?
+    case "${ownership}" in
+        2) return 0 ;;
+        1) return 1 ;;
+    esac
 
     local instances
     if ! instances="$(cleanup_get /naming/v1/instances "namespace=${CLEANUP_NAMESPACE}" "service=${service}")"; then
@@ -302,6 +321,11 @@ cleanup_delete_service() {
     done <<<"${ids}"
 
     if [[ "${delete_contracts}" == "true" ]]; then
+        cleanup_verify_service_owner "${service}" || ownership=$?
+        case "${ownership}" in
+            2) return 0 ;;
+            1) return 1 ;;
+        esac
         cleanup_delete_contracts "${service}" || return 1
     fi
 
@@ -310,6 +334,11 @@ cleanup_delete_service() {
         '[{name:$name,namespace:$ns}]')"
     local attempt
     for attempt in $(seq 1 10); do
+        cleanup_verify_service_owner "${service}" || ownership=$?
+        case "${ownership}" in
+            2) return 0 ;;
+            1) return 1 ;;
+        esac
         if response="$(cleanup_curl POST /naming/v1/services/delete "${payload}")" &&
             jq -e '.code == 200000 or .code == 200002 or .code == 400202' >/dev/null 2>&1 <<<"${response}"; then
             echo "deleted service: ${CLEANUP_NAMESPACE}/${service}"
@@ -333,9 +362,13 @@ cleanup_delete_contracts() {
         return 1
     fi
     local contracts
-    contracts="$(jq -c --arg ns "${CLEANUP_NAMESPACE}" --arg service "${service}" '
+    contracts="$(jq -c --arg ns "${CLEANUP_NAMESPACE}" --arg service "${service}" \
+        --arg name "${CLEANUP_CONTRACT_NAME}" --arg protocol "${CLEANUP_CONTRACT_PROTOCOL}" \
+        --arg version "${CLEANUP_CONTRACT_VERSION}" '
         [.data[]? | select(
-            .namespace == $ns and .service == $service and (.id // "") != ""
+            .namespace == $ns and .service == $service and (.id // "") != "" and
+            ($name == "" or .name == $name) and ($protocol == "" or .protocol == $protocol) and
+            ($version == "" or .version == $version)
         ) | {
             id, name, namespace, service, protocol, version, type
         }]

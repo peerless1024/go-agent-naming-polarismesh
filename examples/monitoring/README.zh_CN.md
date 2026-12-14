@@ -56,11 +56,11 @@ go run ./examples/monitoring -config examples/monitoring/push.yaml
 ```
 
 在网关侧确认 MCP 和 Agent 分别收到
-`PUT /metrics/job/polaris-client/callee_instance_type/mcp` 和
-`PUT /metrics/job/polaris-client/callee_instance_type/agent`，返回 HTTP 200 或 202。
-请求头包含 v2 版本、SDKContextID、批次号和 UTC 完成分钟。指标值已在 Pull
-路径验证，不需要查 Barad。只有业务调用成功、客户端启动或未看到失败日志
-都不能当作 Push 成功。
+`PUT /metrics/v2/job/polaris-client/callee_instance_type/mcp` 和
+`PUT /metrics/v2/job/polaris-client/callee_instance_type/agent`。网关返回
+HTTP 200 或 202，并在 `X-Polaris-Metrics-Accepted-Batch-ID` 中确认原批次号。
+请求头包含 v2 版本、SDKContextID、批次号和 UTC 完成分钟。通过回执确认投递，
+再查 Barad 核对聚合值。
 
 两个模式均用 `Ctrl+C` 停止主调端，它不注册服务；SDK 退出时会尝试删除
 v1 Push 分组。用 `Ctrl+C` 停止本轮两个提供端会反注册实例；如需删除

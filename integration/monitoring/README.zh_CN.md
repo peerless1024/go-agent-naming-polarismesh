@@ -20,10 +20,13 @@
 | `fixtures_test.go` | loopback Agent、MCP、微服务和 mock Polaris fixture |
 | `lib.sh` | 远端资源准备、进程、指标、清理和归档公共逻辑 |
 | `run-local-pull.sh` | 连接真实 Polaris，验证主调端 Pull `/metrics` |
-| `run-cloud-push.sh` | 连接真实 Polaris 和 Pushgateway，验证两个 v2 分组 |
+| `run-cloud-push.sh` | 连接真实 Polaris，按 Pushgateway 回执验证 v2 投递 |
 | `cleanup.sh` | 停止中断运行的进程并清理其归属的远端资源 |
 | `pack-logs.sh` | 打包全部运行记录，便于从云端回传 |
-| `build-materials.sh` | 交叉编译三个示例二进制并生成云端物料包 |
+| `build-materials.sh` | 交叉编译示例与场景二进制并生成云端物料包 |
+| `scenario.sh` | mixed 失败与耗时场景公共逻辑 |
+| `cmd/scenario-endpoints/` | 注册到真实 Polaris 的场景化 Agent/MCP endpoint |
+| `cmd/scenario-caller/` | 发起快、慢、403、503 和工具错误调用的 caller |
 
 ## 每层验证什么
 
@@ -31,12 +34,52 @@
 | --- | --- | --- | --- |
 | `go test` | 进程内 mock gRPC 注册中心 | `httptest` fixture | 真实 SDK 插件，本地 Pull 端口或 Pushgateway 协议接收端 |
 | `run-local-pull.sh` | 真实 Polaris | 真实示例二进制 | 真实主调端 `GET /metrics` |
-| `run-cloud-push.sh` | 真实 Polaris | 真实示例二进制 | 真实 Pushgateway v2 分组 |
+| `run-cloud-push.sh` | 真实 Polaris | 真实示例二进制 | v2 Pushgateway 的本次运行回执 |
 
 真实运行脚本会验证注册、发现、AgentCard metadata、MCP metadata、MCP
 Service Contract 工具、A2A 单次与流式调用、MCP Tool 调用以及最终 v2 调用指标。
 
 它们不验证生产 Pushgateway 持久化、Barad 接入、留存、去重或完整生产监控链路。
+
+## 指标语义
+
+七项 v2 指标按标签组和采集窗口聚合。每个 Pull 或 Push 周期封存并重置窗口，
+因此指标不会跨周期持续累加。
+
+| 指标 | 含义 |
+| --- | --- |
+| `upstream_rq_total` | 当前标签组的逻辑调用总数 |
+| `upstream_rq_success` | SDK 调用结果状态为成功的调用数 |
+| `upstream_rq_4xx` | 实际 HTTP 状态为 400 至 499 的调用数 |
+| `upstream_rq_5xx` | 实际 HTTP 状态为 500 至 599 的调用数 |
+| `upstream_rq_timeout` | 当前标签组所有有效调用耗时之和 |
+| `upstream_rq_max_timeout` | 当前标签组单次调用耗时最大值 |
+| `upstream_rq_min_timeout` | 当前标签组单次调用耗时最小值 |
+
+`upstream_rq_timeout` 虽然沿用了历史名称，但它表示**总耗时**，不是超时次数。
+三项耗时指标都按小数毫秒导出。
+
+同一标签组有两次成功调用，耗时分别为 20 ms 和 120 ms 时：
+
+```text
+upstream_rq_total       2
+upstream_rq_success     2
+upstream_rq_timeout     140
+upstream_rq_max_timeout 120
+upstream_rq_min_timeout 20
+```
+
+只有一次 40 ms 调用时，总耗时、最大耗时和最小耗时都是 40。
+
+4xx/5xx 只按实际 HTTP 状态分类，不按业务 RetCode 分类：
+
+- HTTP 403：`total=1`、`success=0`、`4xx=1`、`5xx=0`。
+- HTTP 503：`total=1`、`success=0`、`4xx=0`、`5xx=1`。
+- HTTP 200 但 MCP 返回 `isError=true`：`total=1`、`success=0`、
+  `4xx=0`、`5xx=0`。
+
+只有非空且非负的 Delay 才是有效耗时样本。没有有效耗时样本时，
+`upstream_rq_timeout` 为 `0`，最大和最小耗时序列不会导出。
 
 ## 前置条件
 
@@ -51,7 +94,7 @@ Service Contract 工具、A2A 单次与流式调用、MCP Tool 调用以及最�
 
 - `bash`、`curl`、`jq`、`awk` 和 `ps`。
 - ZIP 包需要 `unzip`。
-- 可访问 Polaris 和目标 Pushgateway。
+- 可访问 Polaris 和支持 v2 持久接收回执的 Pushgateway。
 - 不需要 Go 工具链。
 
 ## Polaris 配置
@@ -121,6 +164,35 @@ POLARIS_SERVER=<polaris-host> \
 
 需要保留服务供检查时使用 `--keep-remote`。
 
+## mixed 失败与耗时场景
+
+使用 `--scenario mixed` 保留真实 Polaris 注册、发现、A2A Resolver、MCP Pool
+和 v2 指标链路，同时让 endpoint 返回确定性的成功、失败和不同耗时：
+
+```bash
+POLARIS_SERVER=<polaris-host> \
+./integration/monitoring/run-local-pull.sh --scenario mixed
+```
+
+该场景会执行：
+
+- 两次成功的 Agent `SendMessage`，分别使用快响应和慢响应。
+- 一次成功的 Agent `SendStreamingMessage`。
+- 一次 Agent HTTP 403 和一次 Agent HTTP 503。
+- 两次成功的 MCP `search`，分别使用快响应和慢响应。
+- 一次 MCP `search` HTTP 403 和一次 MCP `search` HTTP 503。
+- 一次 MCP `lookup`，HTTP 200 但返回 `isError=true`。
+
+Pull 验证要求精确得到 8 组序列和 56 个样本。两个多调用成功组必须满足：
+
+```text
+upstream_rq_timeout > upstream_rq_max_timeout
+upstream_rq_max_timeout > upstream_rq_min_timeout
+upstream_rq_timeout >= upstream_rq_max_timeout + upstream_rq_min_timeout
+```
+
+单调用组的总耗时、最大耗时和最小耗时必须相等。
+
 ### Pull 通过标准
 
 Pull endpoint 必须精确包含 4 组调用序列和 28 个调用样本：
@@ -183,50 +255,30 @@ POLARIS_SERVER=<polaris-host> \
   --pushgateway-address http://<pushgateway>:9091
 ```
 
-脚本会：
+增加 `--scenario mixed` 可以通过 Pushgateway 验证同一组失败和耗时场景。
 
-1. 删除已有 Agent 和 MCP v2 Pushgateway 分组，避免旧样本干扰。
-2. 启动真实 Agent 和 MCP 示例二进制。
-3. 以 Push 模式运行真实 monitoring caller。
-4. 从 Pushgateway 回读两个分组。
-5. 验证指标和标签。
-6. 默认停止进程、删除归属的 Polaris 服务和两个 Pushgateway 分组。
+脚本用本次运行的独立归属标记创建两个 Polaris 服务，再启动提供方和主调端。
+本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。收到匹配的持久回执后，
+原始正文和批次元数据会写到 `push-receipts/`。同批重投只累计一次，跨完成分钟的
+样本也会合并到本次运行的类型指标文件中。
 
-需要保留资源时使用 `--keep-remote` 和 `--keep-pushgateway`。
-
-### Push 通过标准
-
-以下 Pushgateway 分组必须返回 HTTP 200：
+目标网关需提供以下 v2 写入路径。
 
 ```text
-/metrics/job/polaris-client/callee_instance_type/agent
-/metrics/job/polaris-client/callee_instance_type/mcp
+PUT /metrics/v2/job/polaris-client/callee_instance_type/agent
+PUT /metrics/v2/job/polaris-client/callee_instance_type/mcp
 ```
 
-Agent 分组必须包含两组序列：
+持久接收成功后，网关应返回 HTTP 200 或 202，并在
+`X-Polaris-Metrics-Accepted-Batch-ID` 中返回请求的批次号。网关开启写鉴权时，
+通过 `PUSHGATEWAY_TOKEN` 为转发的 PUT 配置 Bearer Token。
 
-```text
-SendMessage
-SendStreamingMessage
-```
+默认场景下，每类有两组序列、14 个样本。Agent 对应 `SendMessage` 和
+`SendStreamingMessage`。MCP 对应 `tools/call` 的 `get_weather` 和 `add`。
+每组应有一次总数、一次成功、零次 4xx、零次 5xx 和大于零的耗时。mixed 场景
+每类有四组序列、28 个样本。
 
-MCP 分组必须包含两组序列：
-
-```text
-tools/call, callee_tool="get_weather"
-tools/call, callee_tool="add"
-```
-
-每个分组必须包含 14 个样本，即 2 组序列乘以 7 项指标。真实示例只发起成功调用，
-因此每组应上报一次总数、一次成功、零次 4xx、零次 5xx 和大于零的耗时。
-
-本地自动测试还会针对 Pushgateway 协议接收端验证 v2 PUT 请求头。真实云端脚本
-通过实际分组路径证明投递和内容正确，无法在 Pushgateway 接收后重新捕获原始 PUT
-请求头。
-
-`PUSHGATEWAY_TOKEN` 是可选项，只用于脚本回读或删除 Pushgateway 分组。当前 caller
-配置向指定地址推送时不携带鉴权头。如果 Pushgateway 要求写鉴权，需要增加鉴权代理
-或扩展 SDK 配置。
+回执用于核对网关收到的指标。Barad 查数使用回执中的命名空间、服务和完成分钟单独验证。
 
 ## 服务名与清理
 
@@ -240,8 +292,8 @@ gan-monitor-<run-id>-mcp
 namespace 默认是 `go-agent-naming-examples`。run ID 默认使用当前时间戳，也可以通过
 `--run-id` 指定。
 
-服务会写入 owner 标记。清理时会拒绝删除其他 owner 的服务，也会拒绝删除包含非预期
-Agent 或 MCP 实例的服务。
+每次运行记录已确认的服务归属，并为 MCP Contract 使用该次运行独立的版本号。
+清理前重新核对归属标记，仅处理该次运行的 Contract 版本。
 
 运行脚本会自动清理。中断后可以执行：
 
@@ -250,7 +302,7 @@ Agent 或 MCP 实例的服务。
 ./integration/monitoring/cleanup.sh --latest
 ```
 
-使用 `--run-id <id>` 选择指定运行记录。
+使用 `--run-id <id>-pull` 或 `--run-id <id>-push` 选择运行记录。
 
 ## 日志与证据
 
@@ -265,7 +317,7 @@ integration/monitoring/.logs/<run-id>-<mode>/
 - `run.log`
 - Agent、MCP 和 caller 进程日志
 - Polaris 实例和 MCP Contract 响应
-- Pull 或 Pushgateway 指标快照
+- Pull 快照，或 Push 原始回执及汇总指标
 - 指标验证输出
 - 不包含 Token 的 `state.env` 和 `processes.tsv`
 
@@ -306,9 +358,9 @@ MCP 实例注册真实监听端口和 `mcp-endpoint-path`。
 
 ### MCP Contract 缺失
 
-确认 Polaris 支持 MCP Service Contract，且 MCP Server 日志显示注册成功。脚本要求
-存在 type 为 `mcp`、protocol 为 `mcp-streamable-http`、version 为 `1.0.0`，并包含
-`get_weather` 和 `add` 的 Contract。
+确认 Polaris 支持 MCP Service Contract，且 MCP Server 日志显示注册成功。脚本使用
+`state.env` 记录的本次版本，检查协议 `mcp-streamable-http`，以及当前场景对应的
+`get_weather`、`add` 或 `search`、`lookup`。
 
 ### Pull 指标验证超时
 
@@ -319,7 +371,7 @@ MCP 实例注册真实监听端口和 `mcp-endpoint-path`。
 
 确认：
 
-- 云端主机可访问 Pushgateway 地址。
+- 云端主机可访问 v2 接口，且网关已连接共享库。
 - SDK 可以无鉴权写入，或已使用鉴权代理。
 - 首个 Push 周期后两个 v2 分组路径返回 HTTP 200。
 - 初始清理 DELETE 没有被网关拒绝。

@@ -41,8 +41,8 @@ Polaris SDK 自带的 gRPC mock 注册中心和两个回环 HTTP 服务，各使
 
 发起 A2A 和 MCP 调用，等待 SDK 定时向本地 Pushgateway 协议接收端发出
 MCP 和 Agent 两个 v2 批次。路径分别为
-`/metrics/job/polaris-client/callee_instance_type/mcp` 和
-`/metrics/job/polaris-client/callee_instance_type/agent`。
+`/metrics/v2/job/polaris-client/callee_instance_type/mcp` 和
+`/metrics/v2/job/polaris-client/callee_instance_type/agent`。
 
 - 解析请求头中的版本、SDKContextID、批次号和 UTC 完成分钟。
 - 解析 Prometheus 0.0.4 Gauge 正文，核对七项指标、Tool 标签、服务和类型隔离。

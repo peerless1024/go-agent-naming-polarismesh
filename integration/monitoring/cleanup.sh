@@ -18,12 +18,10 @@ Options:
   --log-dir DIR        Log directory (default ./.logs)
   --dry-run            Show the planned cleanup without changing anything
   --keep-remote        Do not delete the Agent and MCP services
-  --keep-pushgateway   Do not delete the Agent and MCP Pushgateway groups
   -h, --help           Show this help
 
 Polaris tokens are optional when authentication is disabled. When it is
 enabled, set POLARIS_CONSOLE_TOKEN or POLARIS_TOKEN for remote deletion.
-PUSHGATEWAY_TOKEN is optional and is used only for Pushgateway cleanup.
 EOF
 }
 
@@ -61,7 +59,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --keep-pushgateway)
-            KEEP_PUSHGATEWAY=true
+            # Compatibility with older monitoring bundles.
             shift
             ;;
         -h|--help)
@@ -91,6 +89,7 @@ if [[ "${LATEST}" == "true" ]]; then
     [[ -n "${SELECTED_RUN_ID}" ]] || die "no monitoring run found in ${LOG_BASE}"
 fi
 
+[[ "${SELECTED_RUN_ID}" =~ ^[A-Za-z0-9._-]+-(pull|push)$ ]] || die "invalid recorded run ID"
 RUN_DIR="${LOG_BASE}/${SELECTED_RUN_ID}"
 [[ -d "${RUN_DIR}" ]] || die "run directory not found: ${RUN_DIR}"
 RUN_DIR="$(cd "${RUN_DIR}" && pwd)"
@@ -102,16 +101,12 @@ PROCESS_FILE="${RUN_DIR}/processes.tsv"
 # contains no tokens.
 CURRENT_RUN_DIR="${RUN_DIR}"
 CLI_KEEP_REMOTE="${KEEP_REMOTE}"
-CLI_KEEP_PUSHGATEWAY="${KEEP_PUSHGATEWAY}"
 # shellcheck disable=SC1090
 source "${STATE_FILE}"
 RUN_DIR="${CURRENT_RUN_DIR}"
 KEEP_REMOTE="${CLI_KEEP_REMOTE}"
-KEEP_PUSHGATEWAY="${CLI_KEEP_PUSHGATEWAY}"
 
 POLARIS_CONSOLE_TOKEN="${POLARIS_CONSOLE_TOKEN:-${POLARIS_TOKEN:-}}"
-POLARIS_SERVICE_TOKEN="${POLARIS_SERVICE_TOKEN:-${POLARIS_TOKEN:-}}"
-PUSHGATEWAY_TOKEN="${PUSHGATEWAY_TOKEN:-}"
 REMOTE_CLEANUP_DRY_RUN="${DRY_RUN}"
 
 log_info "run directory: ${RUN_DIR}"
@@ -135,22 +130,8 @@ fi
 
 if [[ "${KEEP_REMOTE}" == "true" ]]; then
     log_warn "remote services retained"
-elif [[ "${DRY_RUN}" == "true" ]]; then
-    log_info "would delete services and MCP contracts"
 elif ! cleanup_remote_resources; then
     die "failed to delete remote monitoring resources"
-fi
-
-if [[ "${MODE}" == "push" ]]; then
-    if [[ "${KEEP_PUSHGATEWAY}" == "true" ]]; then
-        log_warn "Pushgateway groups retained"
-    elif [[ "${DRY_RUN}" == "true" ]]; then
-        log_info "would delete Pushgateway groups: agent, mcp"
-    else
-        PUSHGATEWAY_ADDRESS="${PUSHGATEWAY_ADDRESS%/}"
-        delete_push_group agent || die "failed to delete Agent Pushgateway group"
-        delete_push_group mcp || die "failed to delete MCP Pushgateway group"
-    fi
 fi
 
 if [[ "${DRY_RUN}" != "true" ]]; then

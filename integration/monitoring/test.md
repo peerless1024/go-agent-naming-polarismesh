@@ -46,8 +46,8 @@ Issue known calls, then poll the caller's real `GET /metrics` until aggregation.
 ## Push
 
 Issue A2A and MCP calls. Wait for two v2 batches at a local Pushgateway-compatible
-receiver, under `/metrics/job/polaris-client/callee_instance_type/mcp` and
-`/metrics/job/polaris-client/callee_instance_type/agent`.
+receiver, under `/metrics/v2/job/polaris-client/callee_instance_type/mcp` and
+`/metrics/v2/job/polaris-client/callee_instance_type/agent`.
 
 - Parse the version, SDK context ID, batch ID, and UTC completion minute headers.
 - Parse the Prometheus 0.0.4 Gauge body and check all seven metrics, the Tool
