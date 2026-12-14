@@ -32,11 +32,11 @@ Server、Service Contract、Client Pool 和 Watch。
 ## 环境要求
 
 - Go 1.21 或更新版本
-- tRPC-Agent-Go v1.11.0 或更新版本
+- tRPC-Agent-Go v1.13.0 或更新版本
 - tRPC-Go v1.1.0 或更新版本
 - A2A v1 与 `trpc-a2a-go/v2`
 - 支持动态 `MetadataProvider` 的 `go-naming-polarismesh`
-- 使用可选 `mcp/` 包时需要 `trpc-mcp-go` v0.0.17
+- 使用可选 `mcp/` 包时需要 `trpc-mcp-go` v0.0.21-0.20261210104609-ffa8e8710e63
 
 ## Provider
 
@@ -385,11 +385,22 @@ interface 表。
   `CallTool` 上报一次。`PoolConfig.OnCallCompletion` 可取得 Tool 名、注册入口路径、
   完成时间和最后一次 Tool POST 的 HTTP 状态。用自定义 handler 替换适配器 handler 时，
   观测到的 HTTP 状态为 `0`。
+  Tasks 模式（`WithTasks`）的提交请求同样会被观测：适配器读取提交 body 但不恢复
+  `GetBody`，提交仍然不可重放；`tasks/get` 轮询不会覆盖 Tool POST 的状态。
+  超过 1 MiB 的 Tasks body 保持流式发送，HTTP 状态记为 `0`。指标标签保留合法
+  Tool 名；空值、含控制字符或超长名称归一为 `__invalid__`，单个 Pool 超过
+  1024 个不同名称后归一为 `__overflow__`；`ToolCallCompletion.ToolName` 仍保留原值。
 
 在北极星 SDK 配置中启用 `global.statReporter` 以导出指标。推送到 Pushgateway 时，
-将 Prometheus 上报器配置为 `push` 模式。当前 SDK 通过
-`callee_result_code` 上报 HTTP 错误码，MCP 仍使用 `callee_method=tools/call`。
-`callee_tool`、独立的 4xx/5xx 指标及新版 Pushgateway 分组依赖支持 v2 的 SDK 和网关。
+将 Prometheus 上报器配置为 `push` 模式，并设置 `reportVersion: 2`。SDK 导出七项
+服务调用指标：调用量、成功量、4xx、5xx、总耗时、最大耗时和最小耗时，耗时使用
+小数毫秒。MCP 保持 `callee_method=tools/call` 并增加 `callee_tool`；Agent 样本使用
+`callee_instance_type=agent`，Tool 标签为空。
+
+Push 模式下 MCP 和 Agent 分别使用
+`/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
+携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。普通微服务、限流和熔断
+指标继续使用 v1 路径。
 
 ## 北极星 API
 
@@ -428,12 +439,11 @@ New -> Prepare -> Serve -> 停止服务 -> Runtime.Close
 
 ## 开发
 
-本功能分支在 `go.mod` 中通过远程 `replace` 固定 `trpc-a2a-go/v2` 的观测提交。
-包含观测接口的上游版本发布前，下游应用使用本分支时需在自己的 `go.mod` 或 `go.work`
-中配置相同的 `replace`。
+本功能分支在 `go.mod` 中通过远程 `replace` 固定 `trpc-a2a-go/v2` 观测提交和
+polaris-go v2 提交。包含这两项能力的上游版本发布前，下游应用使用本分支时需在
+自己的 `go.mod` 或 `go.work` 中配置相同的 `replace`。
 
-SDK 和通用 naming 适配层固定为 `polaris-go v1.8.0` 和
-`trpc-naming-polarismesh v1.1.0`，不使用本地路径 replace。
+通用 naming 适配层固定为 `trpc-naming-polarismesh v1.1.0`，不使用本地路径 replace。
 
 ```bash
 go test -race -count=1 ./...

@@ -4,11 +4,14 @@ go 1.21
 
 replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261210064454-524cc63809c8
 
+replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261211111904-e2856ffab064
+
 require (
 	github.com/google/uuid v1.6.0
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df
 	github.com/polarismesh/specification v1.9.0-RC1
+	github.com/prometheus/client_model v0.4.1-0.20230718164431-9a2bf3000d16
 	github.com/prometheus/common v0.44.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.67.0
@@ -58,7 +61,6 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.21 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/client_golang v1.17.0 // indirect
-	github.com/prometheus/client_model v0.4.1-0.20230718164431-9a2bf3000d16 // indirect
 	github.com/prometheus/procfs v0.11.1 // indirect
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
 	github.com/tidwall/gjson v1.14.4 // indirect

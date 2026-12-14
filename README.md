@@ -33,11 +33,11 @@ The implementation is organized by domain, following the layout used by
 ## Requirements
 
 - Go 1.21 or newer
-- tRPC-Agent-Go v1.11.0 or newer
+- tRPC-Agent-Go v1.13.0 or newer
 - tRPC-Go v1.1.0 or newer
 - A2A v1 and `trpc-a2a-go/v2`
 - `go-naming-polarismesh` with dynamic `MetadataProvider` support
-- `trpc-mcp-go` v0.0.17 when using the optional `mcp/` package
+- `trpc-mcp-go` v0.0.21-0.20261210104609-ffa8e8710e63 when using the optional `mcp/` package
 
 ## Provider quick start
 
@@ -437,12 +437,26 @@ InterfaceDescriptor. Core request methods remain stored as server interfaces.
   also exposes the tool name, registered endpoint path, completion time, and the
   final tool POST's HTTP status. A custom HTTP handler that replaces the adapter
   handler leaves the observed status at `0`.
+  Task submissions (`WithTasks`) are observed the same way: the adapter reads the
+  submission body without restoring `GetBody`, so submissions stay un-replayable,
+  and `tasks/get` polling never overwrites the tool POST status.
+  Task bodies larger than 1 MiB stay streamable and report HTTP status `0`.
+  Metric labels preserve valid Tool names, map empty, control-character, or
+  overlong names to `__invalid__`, and map names beyond 1024 distinct values per
+  pool to `__overflow__`; `ToolCallCompletion.ToolName` keeps the raw name.
 
 Enable `global.statReporter` in the Polaris SDK configuration for metric export.
-For Pushgateway, configure the Prometheus reporter in `push` mode.
-The current SDK reports HTTP error codes in `callee_result_code` and keeps MCP
-`callee_method=tools/call`. `callee_tool`, dedicated 4xx/5xx counters, and v2
-Pushgateway grouping require the v2 SDK and gateway support.
+Set the Prometheus `reportVersion` to `2`. The SDK exports seven service-call
+metrics: total, success, 4xx, 5xx, total duration, maximum duration, and minimum
+duration. Durations use decimal milliseconds. MCP keeps
+`callee_method=tools/call` and adds `callee_tool`; Agent samples use
+`callee_instance_type=agent` with an empty Tool label.
+
+In `push` mode, MCP and Agent use separate
+`/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
+batch carries the v2 version, SDK context ID, batch ID, and UTC completion minute
+headers. Ordinary microservice, rate-limit, and circuit-breaker metrics keep the
+v1 path.
 
 ## Polaris APIs
 
@@ -488,13 +502,13 @@ New -> Prepare -> Serve -> stop serving -> Runtime.Close
 
 ## Development
 
-This feature branch pins a `trpc-a2a-go/v2` observer commit through a remote
-`replace` in `go.mod`. Until an upstream version includes the observer,
-applications consuming this branch must use the same `replace` in their main
-`go.mod` or `go.work`.
+This feature branch pins the `trpc-a2a-go/v2` observer and polaris-go v2 commits
+through remote `replace` directives in `go.mod`. Until upstream versions include
+both capabilities, applications consuming this branch must use the same replaces
+in their main `go.mod` or `go.work`.
 
-The SDK and generic naming adapter are pinned to `polaris-go v1.8.0` and
-`trpc-naming-polarismesh v1.1.0`. There are no filesystem replacements.
+The generic naming adapter is pinned to `trpc-naming-polarismesh v1.1.0`. There
+are no filesystem replacements.
 
 ```bash
 go test -race -count=1 ./...

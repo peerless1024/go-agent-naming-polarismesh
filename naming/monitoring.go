@@ -23,6 +23,8 @@ func reportA2ACall(reporter CallResultReporter, instance model.Instance, call a2
 		CalledInstance: instance,
 		InstanceType:   model.InstanceTypeA2A,
 		Method:         call.Operation,
+		HTTPStatus:     call.HTTPStatus,
+		CompletedAt:    call.CompletedAt,
 		RetStatus:      status,
 		RetCode:        adaptermetrics.CallRetCode(status, call.HTTPStatus),
 		Delay:          &call.Duration,

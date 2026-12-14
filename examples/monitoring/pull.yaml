@@ -9,6 +9,7 @@ global:
     plugin:
       prometheus:
         type: pull
+        reportVersion: 2
         metricHost: 127.0.0.1
         metricPort: "28081"
         interval: 15s

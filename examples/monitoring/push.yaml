@@ -9,5 +9,6 @@ global:
     plugin:
       prometheus:
         type: push
+        reportVersion: 2
         address: "${POLARIS_PUSHGATEWAY_ADDRESS}"
         interval: 10s

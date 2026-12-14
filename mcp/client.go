@@ -130,7 +130,14 @@ func (h *boundedHTTPHandler) Handle(
 	}
 	bounded := h.client(client)
 	observation, _ := ctx.Value(toolCallObservationKey{}).(*toolCallHTTPObservation)
-	observe := observation != nil && isToolCallPOST(request)
+	observe := false
+	if observation != nil {
+		toolCall, err := toolCallPOST(request)
+		if err != nil {
+			return nil, err
+		}
+		observe = toolCall
+	}
 	response, err := bounded.Do(request.WithContext(ctx))
 	if observe {
 		observation.record(response, err)

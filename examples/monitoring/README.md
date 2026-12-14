@@ -38,15 +38,17 @@ go run ./examples/monitoring -config examples/monitoring/pull.yaml
 curl -fsS http://127.0.0.1:28081/metrics | grep '^upstream_rq_'
 ```
 
-- A2A: `callee_instance_type="a2a"`, one success each for `SendMessage` and
+- A2A: `callee_instance_type="agent"`, one success each for `SendMessage` and
   `SendStreamingMessage`.
-- MCP: `callee_instance_type="mcp"`. Two successes on the same instance in the
-  same period share `callee_method="tools/call"`: total 2, success 2.
+- MCP: `callee_instance_type="mcp"` with `callee_method="tools/call"`.
+  `get_weather` and `add` form separate `callee_tool` series, each with total 1
+  and success 1.
 - `callee_instance` is the host:port of the selected Polaris instance. An A2A
   registration port need not be the AgentCard HTTP port.
-- `upstream_rq_timeout` is the mean duration, and
-  `upstream_rq_max_timeout` is the maximum, both in milliseconds. The example
-  uses a 15-second interval; later idle periods zero or remove the samples.
+- v2 exports seven metrics: total, success, 4xx, 5xx, total duration, maximum
+  duration, and minimum duration. `upstream_rq_timeout` is the total duration;
+  all durations use decimal milliseconds. The example uses a 15-second interval,
+  and later idle periods remove the samples.
 
 ## Push: Confirm Delivery
 
@@ -57,14 +59,16 @@ export POLARIS_PUSHGATEWAY_ADDRESS=http://your-pushgateway:9091
 go run ./examples/monitoring -config examples/monitoring/push.yaml
 ```
 
-Use the `instance` printed by the caller to find
-`PUT /metrics/job/polaris-client/instance/<instance>` at the gateway. HTTP 200
-or 202 is sufficient. Metric values are checked in Pull; no Barad query is
-needed. A successful application call, client startup, or absence of error
-logs does not prove delivery.
+Confirm that the gateway receives
+`PUT /metrics/job/polaris-client/callee_instance_type/mcp` and
+`PUT /metrics/job/polaris-client/callee_instance_type/agent`, each returning
+HTTP 200 or 202. Headers carry the v2 version, SDK context ID, batch ID, and UTC
+completion minute. Metric values are checked in Pull; no Barad query is needed.
+A successful application call, client startup, or absence of error logs does
+not prove delivery.
 
 Stop the caller with `Ctrl+C` in either mode. It registers no services; the SDK
-attempts to delete its own Push grouping key at shutdown. Stop the two providers
+attempts to delete its v1 Push grouping key at shutdown. Stop the two providers
 with `Ctrl+C` to deregister their instances. If deleting services or Service
 Contracts, delete only the two monitoring services created for this run. See the
 [monitoring integration tests](../../integration/monitoring/test.md) for

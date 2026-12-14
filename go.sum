@@ -120,6 +120,8 @@ github.com/openai/openai-go v1.12.0 h1:NBQCnXzqOTv5wsgNC36PrFEiskGfO5wccfCWDo9S1
 github.com/openai/openai-go v1.12.0/go.mod h1:g461MYGXEXBVdV5SaR/5tNzNbSfwTBBefwc+LlDCK0Y=
 github.com/panjf2000/ants/v2 v2.10.0 h1:zhRg1pQUtkyRiOFo2Sbqwjp0GfBNo9cUY2/Grpx1p+8=
 github.com/panjf2000/ants/v2 v2.10.0/go.mod h1:7ZxyxsqE4vvW0M7LSD8aI3cKwgFhBHbxnlN8mDqHa1I=
+github.com/peerless1024/polaris-go v0.0.0-20261211111904-e2856ffab064 h1:QCneZuBkkdpl2Bf7NSW3YRquqldpRDQxp/ReuL+B3iY=
+github.com/peerless1024/polaris-go v0.0.0-20261211111904-e2856ffab064/go.mod h1:syEibFDtCT4MqE6gbgXnCMsOOY7CMAajlnDIs4mZtDY=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261210064454-524cc63809c8 h1:vmTzOBnnIg8xzUP68gF4Zm0n1rkqYFXQcdlYB/FCR0M=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261210064454-524cc63809c8/go.mod h1:99CiMuw358i5qqoQ5pRGe8JBRRsf45oUBfTRgHnWn2Q=
 github.com/perimeterx/marshmallow v1.1.5 h1:a2LALqQ1BlHM8PZblsDdidgv1mWi1DgC2UmX50IvK2s=
@@ -129,8 +131,6 @@ github.com/pierrec/lz4/v4 v4.1.21/go.mod h1:gZWDp/Ze/IJXGXf23ltt2EXimqmTUXEy0GFu
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df h1:g83AQDc4HHnT62A19l8cSG4Xdt1eTi385PxHEis0o6I=
-github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df/go.mod h1:rVg68XqVAAHl54sQaYq813mSbahLSgUcaMC639hwdNs=
 github.com/polarismesh/specification v1.9.0-RC1 h1:N2vJpIgINUlYKdk3Qis3w1Mi+aXkdlUyyJaS+gcl5MU=
 github.com/polarismesh/specification v1.9.0-RC1/go.mod h1:Gb9OLXOELG4VwhxPh4DK6C0C3Z7FFYCmVkTW/d6+kvM=
 github.com/prometheus/client_golang v1.17.0 h1:rl2sfwZMtSthVU752MqfjQozy7blglC+1SOtjMAMh+Q=

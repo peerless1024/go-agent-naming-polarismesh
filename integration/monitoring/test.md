@@ -25,23 +25,38 @@ Issue known calls, then poll the caller's real `GET /metrics` until aggregation.
 - A2A: two unary successes, one streaming success, and one HTTP 403.
 - MCP: one success on each of two tools, one HTTP 403 and one HTTP 503 on
   the same tool, and an HTTP 200 tool failure with `isError=true`.
-- Check namespace, service, instance, instance type, method, result, and
-  return code. Discovery, initialization, and tool listing must not add samples.
-- Check total, success, mean duration, and max duration per series. Expected
-  durations are computed from the millisecond values passed to the SDK,
-  without assuming a fixed wall-clock round-trip time.
+- Expect exactly eight series: Agent `SendMessage` success,
+  `SendStreamingMessage` success, and `SendMessage` 403; MCP `search` success,
+  `lookup` success, `search` 403, `search` 503, and `lookup` tool error. Every
+  sample must contain the `callee_tool` label key; Agent values are empty.
+- Valid MCP Tool names are preserved. Empty, control-character, overlong, and
+  cardinality-overflow names use stable aggregate labels in the Pool unit tests.
+- Check namespace, service, instance, instance type, method, Tool, result, result
+  code, and all seven metric values. Agent uses `agent`; MCP keeps
+  `callee_method=tools/call`.
+- The seven metrics are `upstream_rq_total`, `upstream_rq_success`,
+  `upstream_rq_4xx`, `upstream_rq_5xx`, `upstream_rq_timeout` (total duration),
+  `upstream_rq_max_timeout`, and `upstream_rq_min_timeout`. Expected durations
+  use the nanosecond values passed to the SDK and are exported as decimal
+  milliseconds.
+- Discovery, initialization, and tool listing must not add samples.
+- Task submissions larger than 1 MiB remain sendable and are intentionally not
+  inspected for HTTP status.
 
 ## Push
 
-Issue A2A and MCP calls. Wait for the SDK to send a non-empty
-`PUT /metrics/job/polaris-client/instance/<id>` for this SDK context to a local
-Pushgateway-compatible receiver. An HTTP 202 from that receiver is enough;
-no request, an empty request, or a shutdown `DELETE` does not count. This mode
-does not compare metric values or verify a production gateway, Barad,
-deduplication, or retention.
+Issue A2A and MCP calls. Wait for two v2 batches at a local Pushgateway-compatible
+receiver, under `/metrics/job/polaris-client/callee_instance_type/mcp` and
+`/metrics/job/polaris-client/callee_instance_type/agent`.
 
-The suite uses the pinned `polaris-go v1.8.0`. MCP tools with the same instance
-and outcome share `tools/call`; HTTP errors are reported via `callee_result_code`.
-It does not validate `callee_tool`, separate 4xx/5xx metrics, minimum latency,
-P99, or the newer Push grouping. For a live deployment, see the
+- Parse the version, SDK context ID, batch ID, and UTC completion minute headers.
+- Parse the Prometheus 0.0.4 Gauge body and check all seven metrics, the Tool
+  label, service, and type isolation.
+- HTTP 202 is sufficient; an empty request or shutdown `DELETE` does not count.
+- The local suite does not verify a production gateway, Barad, persistent
+  idempotency, deduplication retention, or real storage retention.
+
+The suite pins
+`github.com/peerless1024/polaris-go v0.0.0-20261211111904-e2856ffab064` through a
+remote `replace`. For a live deployment, see the
 [monitoring example](../../examples/monitoring/README.md).

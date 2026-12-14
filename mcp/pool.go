@@ -95,6 +95,9 @@ type Pool struct {
 	order     []string
 	cursor    atomic.Uint64
 	closed    bool
+
+	toolLabelMu sync.Mutex
+	toolLabels  map[string]struct{}
 }
 
 // NewPool creates an empty pool. Call Refresh or Watch to populate it.
@@ -112,8 +115,9 @@ func NewPool(config PoolConfig) (*Pool, error) {
 		return nil, errors.New("MCP refresh interval must not be negative")
 	}
 	return &Pool{
-		config:  config,
-		clients: make(map[string]*pooledClient),
+		config:     config,
+		clients:    make(map[string]*pooledClient),
+		toolLabels: make(map[string]struct{}),
 	}, nil
 }
 

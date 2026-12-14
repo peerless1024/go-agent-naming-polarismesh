@@ -61,9 +61,13 @@ func run(ctx context.Context, opts options) error {
 	if !reporter.IsEnable() || !ok {
 		return errors.New("enable global.statReporter with the prometheus plugin")
 	}
+	if prom.ReportVersion != 2 {
+		return errors.New("set the prometheus reportVersion to 2")
+	}
 	switch prom.Type {
 	case "pull":
-		log.Printf("Pull: scrape http://%s:%s/metrics after the first %s collection interval", prom.IP, prom.PortStr, prom.Interval)
+		log.Printf("Pull v2: scrape http://%s:%s/metrics after the first %s collection interval; upstream_rq_timeout is total duration",
+			prom.IP, prom.PortStr, prom.Interval)
 	case "push":
 		if prom.Address == "" {
 			return errors.New("set POLARIS_PUSHGATEWAY_ADDRESS to the Pushgateway origin")
@@ -79,7 +83,7 @@ func run(ctx context.Context, opts options) error {
 	}
 	defer sdk.Destroy()
 	if prom.Type == "push" {
-		log.Printf("Push: check for HTTP 200 or 202 at the gateway, job=polaris-client instance=%s",
+		log.Printf("Push v2: check MCP and Agent PUTs under /metrics/job/polaris-client/callee_instance_type/{mcp,agent}; SDK context=%s",
 			sdk.GetValueContext().GetClientId())
 	}
 

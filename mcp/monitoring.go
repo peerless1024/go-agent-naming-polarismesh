@@ -10,18 +10,37 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/polarismesh/polaris-go/api"
 	"github.com/polarismesh/polaris-go/pkg/model"
 	adaptermetrics "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/metrics"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 )
+
+const (
+	maxToolCallInspectBytes = 1 << 20
+	maxToolLabelLength      = 256
+	maxDistinctToolLabels   = 1024
+	invalidToolLabel        = "__invalid__"
+	overflowToolLabel       = "__overflow__"
+)
+
+type toolCallRequestBody struct {
+	io.Reader
+	io.Closer
+}
 
 // ToolCallCompletion describes one logical tool call against a Polaris instance.
 type ToolCallCompletion struct {
@@ -60,16 +79,52 @@ func (o *toolCallHTTPObservation) result() (int, error) {
 	return o.status, o.err
 }
 
-func isToolCallPOST(request *http.Request) bool {
-	if request.Method != http.MethodPost || request.GetBody == nil {
-		return false
+// toolCallPOST reports whether the request carries the tools/call submission of
+// the observed logical call. The SDK clears GetBody for task submissions to
+// prevent replay, so their body is buffered and restored without restoring
+// GetBody. Bodies larger than maxToolCallInspectBytes stay streamable and are
+// not observed. Only tools/call is observed, so tool listing and task polling
+// cannot overwrite the tool response.
+func toolCallPOST(request *http.Request) (bool, error) {
+	if request.Method != http.MethodPost {
+		return false, nil
 	}
-	// Read a copy so auxiliary MCP POSTs cannot overwrite the tool response.
-	body, err := request.GetBody()
+	if request.GetBody != nil {
+		// Read a copy so auxiliary MCP POSTs cannot overwrite the tool response.
+		body, err := request.GetBody()
+		if err != nil {
+			return false, nil
+		}
+		defer func() { _ = body.Close() }()
+		prefix, err := io.ReadAll(io.LimitReader(body, maxToolCallInspectBytes+1))
+		if err != nil || len(prefix) > maxToolCallInspectBytes {
+			return false, nil
+		}
+		return isToolCallBody(bytes.NewReader(prefix)), nil
+	}
+	if request.Body == nil {
+		return false, nil
+	}
+	original := request.Body
+	body, err := io.ReadAll(io.LimitReader(original, maxToolCallInspectBytes+1))
 	if err != nil {
-		return false
+		_ = original.Close()
+		return false, fmt.Errorf("read MCP request body: %w", err)
 	}
-	defer func() { _ = body.Close() }()
+	if len(body) > maxToolCallInspectBytes {
+		// Preserve the unread stream without restoring GetBody or buffering it.
+		request.Body = toolCallRequestBody{
+			Reader: io.MultiReader(bytes.NewReader(body), original),
+			Closer: original,
+		}
+		return false, nil
+	}
+	_ = original.Close()
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	return isToolCallBody(bytes.NewReader(body)), nil
+}
+
+func isToolCallBody(body io.Reader) bool {
 	var envelope struct {
 		Method string `json:"method"`
 	}
@@ -87,11 +142,36 @@ func toolCallStatus(result *trpcmcp.CallToolResult, callErr, transportErr error,
 	return model.RetSuccess
 }
 
+// toolLabel bounds caller-controlled Tool label cardinality while preserving
+// valid names exactly. Invalid and overflow names use stable aggregate labels.
+func (p *Pool) toolLabel(name string) string {
+	if name == "" || len(name) > maxToolLabelLength || !utf8.ValidString(name) ||
+		strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return invalidToolLabel
+	}
+	p.toolLabelMu.Lock()
+	defer p.toolLabelMu.Unlock()
+	if p.toolLabels == nil {
+		p.toolLabels = make(map[string]struct{})
+	}
+	if _, ok := p.toolLabels[name]; ok {
+		return name
+	}
+	if len(p.toolLabels) >= maxDistinctToolLabels {
+		return overflowToolLabel
+	}
+	p.toolLabels[name] = struct{}{}
+	return name
+}
+
 func (p *Pool) reportToolCall(ctx context.Context, call ToolCallCompletion) {
 	if reporter := p.config.Reporter; reporter != nil {
 		_ = reporter.UpdateServiceCallResult(&api.ServiceCallResult{ServiceCallResult: model.ServiceCallResult{
 			CalledInstance: call.Instance,
 			Method:         trpcmcp.MethodToolsCall,
+			ToolName:       p.toolLabel(call.ToolName),
+			HTTPStatus:     call.HTTPStatus,
+			CompletedAt:    call.CompletedAt,
 			RetStatus:      call.RetStatus,
 			RetCode:        adaptermetrics.CallRetCode(call.RetStatus, call.HTTPStatus),
 			Delay:          &call.Duration,

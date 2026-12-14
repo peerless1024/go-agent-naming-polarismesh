@@ -36,14 +36,15 @@ go run ./examples/monitoring -config examples/monitoring/pull.yaml
 curl -fsS http://127.0.0.1:28081/metrics | grep '^upstream_rq_'
 ```
 
-- A2A：`callee_instance_type="a2a"`，`SendMessage`、`SendStreamingMessage`
+- A2A：`callee_instance_type="agent"`，`SendMessage`、`SendStreamingMessage`
   各 1 次成功。
-- MCP：`callee_instance_type="mcp"`，同一实例在同一周期内的两次成功
-  调用合并为 `callee_method="tools/call"`，总数和成功数都是 2。
+- MCP：`callee_instance_type="mcp"`，`callee_method="tools/call"`。`get_weather`
+  和 `add` 通过 `callee_tool` 各自成组，总数和成功数各为 1。
 - `callee_instance` 使用北极星选中实例的 host:port。A2A 的北极星注册端口
   可以和 AgentCard 的 HTTP 端口不同。
-- `upstream_rq_timeout` 是平均耗时、`upstream_rq_max_timeout` 是最大耗时，
-  单位均为毫秒。示例周期为 15 秒；取首批数据，后续空闲周期会清零或移除样本。
+- v2 输出七项指标：总数、成功数、4xx、5xx、总耗时、最大耗时和最小耗时。
+  `upstream_rq_timeout` 是总耗时，三项耗时单位均为小数毫秒。示例周期为
+  15 秒；取首批数据，后续空闲周期会移除样本。
 
 ## Push：确认推送成功
 
@@ -54,13 +55,15 @@ export POLARIS_PUSHGATEWAY_ADDRESS=http://your-pushgateway:9091
 go run ./examples/monitoring -config examples/monitoring/push.yaml
 ```
 
-按主调端打印的 `instance` 在网关侧确认
-`PUT /metrics/job/polaris-client/instance/<instance>` 返回 HTTP 200 或 202。
-收到成功响应即可，指标值已在 Pull 路径验证，不需要查 Barad。只有业务
-调用成功、客户端启动或未看到失败日志都不能当作 Push 成功。
+在网关侧确认 MCP 和 Agent 分别收到
+`PUT /metrics/job/polaris-client/callee_instance_type/mcp` 和
+`PUT /metrics/job/polaris-client/callee_instance_type/agent`，返回 HTTP 200 或 202。
+请求头包含 v2 版本、SDKContextID、批次号和 UTC 完成分钟。指标值已在 Pull
+路径验证，不需要查 Barad。只有业务调用成功、客户端启动或未看到失败日志
+都不能当作 Push 成功。
 
 两个模式均用 `Ctrl+C` 停止主调端，它不注册服务；SDK 退出时会尝试删除
-自己的 Push 分组。用 `Ctrl+C` 停止本轮两个提供端会反注册实例；如需删除
+v1 Push 分组。用 `Ctrl+C` 停止本轮两个提供端会反注册实例；如需删除
 服务或 Service Contract，只清理本轮创建的两个 monitoring 服务。
 自动断言、失败场景和当前 SDK 口径见
 [监控集成测试](../../integration/monitoring/test.zh_CN.md)。

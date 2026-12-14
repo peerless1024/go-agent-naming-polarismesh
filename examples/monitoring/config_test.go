@@ -32,6 +32,7 @@ func TestMonitoringExampleConfigs(t *testing.T) {
 			prom, ok := stats.GetPluginConfig(polarisprom.PluginName).(*polarisprom.Config)
 			require.True(t, ok)
 			require.Equal(t, mode, prom.Type)
+			require.Equal(t, 2, prom.ReportVersion)
 			if mode == "pull" {
 				require.Equal(t, "127.0.0.1", prom.IP)
 				require.Equal(t, "28081", prom.PortStr)

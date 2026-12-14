@@ -127,7 +127,7 @@ func newSDK(t *testing.T, discover, mode, gateway string) api.SDKContext {
 	stats.SetEnable(true)
 	stats.SetChain([]string{polarisprom.PluginName})
 	require.NoError(t, stats.SetPluginConfig(polarisprom.PluginName, &polarisprom.Config{
-		Type: mode, IP: loopback, PortStr: "0", Interval: sdkInterval, Address: gateway,
+		Type: mode, IP: loopback, PortStr: "0", Interval: sdkInterval, Address: gateway, ReportVersion: 2,
 	}))
 	sdk, err := api.InitContextByConfig(cfg)
 	require.NoError(t, err)

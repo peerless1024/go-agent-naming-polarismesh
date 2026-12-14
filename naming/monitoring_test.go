@@ -138,9 +138,15 @@ func TestRemoteAgentReportsA2AProtocolCompletion(t *testing.T) {
 			if tc.streaming {
 				operation = protocol.MethodMessageStream
 			}
+			expectedHTTPStatus := tc.httpStatus
+			if tc.requestErr == nil && expectedHTTPStatus == 0 {
+				expectedHTTPStatus = http.StatusOK
+			}
 			require.Same(t, instance, call.CalledInstance)
 			require.Equal(t, model.InstanceTypeA2A, call.InstanceType)
 			require.Equal(t, operation, call.Method)
+			require.Equal(t, expectedHTTPStatus, call.HTTPStatus)
+			require.False(t, call.CompletedAt.IsZero())
 			require.Equal(t, tc.status, call.RetStatus)
 			require.Equal(t, tc.code, *call.RetCode)
 			require.Positive(t, *call.Delay)
