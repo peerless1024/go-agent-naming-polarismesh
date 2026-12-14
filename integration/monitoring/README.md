@@ -37,8 +37,9 @@ MCP Server exposes the deterministic `get_weather` and `add` tools.
 | `run-cloud-push.sh` | Real Polaris | Real example binaries | Run-specific records of PUTs accepted by Pushgateway |
 
 The real runners verify registration, discovery, AgentCard metadata, MCP
-metadata, MCP Service Contract tools, A2A unary and streaming calls, MCP tool
-calls, and the resulting v2 call metrics.
+metadata, MCP Service Contract tools, A2A unary and streaming calls, and MCP
+tool calls. Local Pull verifies the exported metric content. Cloud Push only
+verifies that Pushgateway accepts Agent and MCP batches.
 
 They do not verify production Pushgateway persistence, Barad ingestion,
 retention, deduplication, or a production monitoring pipeline.
@@ -268,16 +269,15 @@ POLARIS_SERVER=<polaris-host> \
   --pushgateway-address http://<pushgateway>:9091
 ```
 
-Add `--scenario mixed` to exercise the same failure and latency cases through
-Pushgateway.
+Add `--scenario mixed` to send the same failure and latency calls through
+Pushgateway. The cloud pass criteria remain remote acceptance.
 
 The runner creates two Polaris services with a unique owner marker and starts
 the providers and the caller. Its loopback relay forwards the caller's actual
 v2 PUTs to the configured gateway. It records the original body and batch
 metadata in `push-receipts/` after the gateway returns HTTP 200 or 202.
-Retried batches contribute once to the per-type metrics files, including when
-calls span two completion minutes. These records verify the forwarded payloads
-and HTTP acceptance. They do not prove durable persistence.
+Duplicate batch IDs are recorded once. The raw records are retained for
+troubleshooting and are not parsed or asserted by the cloud runner.
 
 The remote gateway must expose these existing group paths:
 
@@ -289,15 +289,22 @@ PUT /metrics/job/polaris-client/callee_instance_type/mcp
 Each accepted response is HTTP 200 or 202. Optionally set
 `PUSHGATEWAY_TOKEN` to send a bearer token on forwarded PUTs.
 
-In the default scenario each metrics file contains 14 samples across two
-series. Agent uses `SendMessage` and `SendStreamingMessage`. MCP uses
-`tools/call` with tools `get_weather` and `add`. Each series reports one
-total, one success, zero 4xx, zero 5xx, and positive durations. In mixed
-mode each file contains four series and 28 samples.
+The cloud run passes after both acceptance markers exist:
 
-The accepted-batch records verify gateway HTTP delivery and payloads. Verify
-persistence and Barad queries separately using the test namespace, services,
-and completion minutes from the records.
+```text
+push-agent.accepted.json
+push-mcp.accepted.json
+```
+
+Each marker records the SDK context ID, batch ID, completion minute, gateway
+status, and an optional matching gateway receipt. The runner does not validate
+the Prometheus body in the cloud environment.
+
+Metric content is validated locally by `go test ./integration/monitoring`.
+`TestPushCallMetrics` parses the exact Prometheus text, checks all seven
+metrics, labels, batch headers, values, and Agent/MCP isolation. Cloud raw
+records remain available for manual inspection. Persistence and Barad queries
+are separate gateway-side checks.
 
 ## Service Names and Cleanup
 
@@ -337,7 +344,7 @@ Important artifacts include:
 - `run.log`
 - Agent, MCP, and caller process logs
 - Polaris instance and MCP Contract responses
-- Pull snapshots or accepted Push batch records and their aggregated metrics
+- Pull snapshots, or raw Push batch records and acceptance markers
 - Metric verification output
 - `state.env` and `processes.tsv` without tokens
 
@@ -394,14 +401,14 @@ Confirm the caller logged `Calls completed`, the metrics port is reachable,
 and the collection interval has elapsed. The default interval is 15 seconds
 and the default verification timeout is 90 seconds.
 
-### Pushgateway metrics time out
+### Pushgateway acceptance times out
 
 Confirm:
 
 - The group paths are reachable and the gateway accepts PUT requests.
 - The SDK can write to it without authentication, or an authenticated proxy is
   used.
-- The two v2 group paths return HTTP 200 after the first push interval.
+- The two v2 group paths return HTTP 200 or 202 after the first push interval.
 - Inspect `push-relay.log` for forwarding and HTTP errors.
 
 ## Related Documentation

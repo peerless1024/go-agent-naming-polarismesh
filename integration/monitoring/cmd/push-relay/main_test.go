@@ -11,7 +11,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +37,7 @@ func TestRelayRecordsOnlyAcceptedRunBatches(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		w.Header().Set(receiptHeader, r.Header.Get(batchHeader))
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer gateway.Close()
@@ -44,16 +45,8 @@ func TestRelayRecordsOnlyAcceptedRunBatches(t *testing.T) {
 	run := t.TempDir()
 	relay, err := newRelay(gateway.URL+"/base%2Fprefix", "test-token", run, "integration", "agent", "mcp")
 	require.NoError(t, err)
-	snapshot := filepath.Join(run, "push-mcp.metrics")
-	batch := func(service string, duration float64) string {
-		labels := fmt.Sprintf("{callee_namespace=\"integration\",callee_service=%q}", service)
-		return fmt.Sprintf("# TYPE upstream_rq_total gauge\nupstream_rq_total%s 1\n"+
-			"# TYPE upstream_rq_timeout gauge\nupstream_rq_timeout%s %v\n"+
-			"# TYPE upstream_rq_min_timeout gauge\nupstream_rq_min_timeout%s %v\n"+
-			"# TYPE upstream_rq_max_timeout gauge\nupstream_rq_max_timeout%s %v\n", labels, labels, duration, labels, duration, labels, duration)
-	}
-	send := func(path, id, minute, contents string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(contents))
+	send := func(id, minute, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, groupPath+"mcp", strings.NewReader(body))
 		req.Header.Set(versionHeader, "2")
 		req.Header.Set(contextHeader, "sdk-test")
 		req.Header.Set(batchHeader, id)
@@ -63,36 +56,56 @@ func TestRelayRecordsOnlyAcceptedRunBatches(t *testing.T) {
 		relay.ServeHTTP(res, req)
 		return res
 	}
-	path := groupPath + "mcp"
-	require.Equal(t, http.StatusServiceUnavailable, send(path, "first", "60", batch("mcp", 0.25)).Code)
-	_, err = os.Stat(snapshot)
+
+	marker := filepath.Join(run, "push-mcp.accepted.json")
+	require.Equal(t, http.StatusServiceUnavailable, send("first", "60", "first body").Code)
+	_, err = os.Stat(marker)
 	require.ErrorIs(t, err, os.ErrNotExist)
+
 	accept.Store(true)
-	require.Equal(t, http.StatusBadRequest, send(path, "foreign", "60", batch("other-run", 0.25)).Code)
-	require.Equal(t, int32(1), calls.Load())
-	require.Equal(t, http.StatusAccepted, send(path, "first", "60", batch("mcp", 0.25)).Code)
-	require.Equal(t, http.StatusAccepted, send(path, "first", "60", batch("mcp", 0.25)).Code)
-	require.Equal(t, http.StatusAccepted, send(path, "second", "120", batch("mcp", 1.5)).Code)
-	got, err := os.ReadFile(snapshot)
+	require.Equal(t, http.StatusAccepted, send("first", "60", "first body").Code)
+	require.Equal(t, http.StatusAccepted, send("first", "60", "first body").Code)
+	require.Equal(t, http.StatusAccepted, send("second", "120", "second body").Code)
+
+	data, err := os.ReadFile(marker)
 	require.NoError(t, err)
-	for name, want := range map[string]string{"total": "} 2\n", "timeout": "} 1.75\n", "min_timeout": "} 0.25\n", "max_timeout": "} 1.5\n"} {
-		var found bool
-		for _, line := range strings.Split(string(got), "\n") {
-			if strings.HasPrefix(line, "upstream_rq_"+name+"{") {
-				found = true
-				require.True(t, strings.HasSuffix(line+"\n", want), "%s %s", name, line)
-			}
-		}
-		require.True(t, found, "missing %s", name)
-	}
+	var accepted acceptedBatch
+	require.NoError(t, json.Unmarshal(data, &accepted))
+	require.Equal(t, acceptedBatch{
+		SDKContextID: "sdk-test", BatchID: "second", Minute: 120, InstanceType: "mcp",
+		GatewayStatus: http.StatusAccepted, GatewayReceipt: "second",
+	}, accepted)
 	entries, err := os.ReadDir(filepath.Join(run, "push-receipts"))
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
+
 	req := httptest.NewRequest(http.MethodDelete, groupPath+"mcp", http.NoBody)
 	recorder := httptest.NewRecorder()
 	relay.ServeHTTP(recorder, req)
 	require.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
 	require.Equal(t, int32(4), calls.Load())
+}
+
+func TestRelayRejectsMismatchedGatewayReceipt(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(receiptHeader, "another-batch")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer gateway.Close()
+
+	run := t.TempDir()
+	relay, err := newRelay(gateway.URL, "", run, "integration", "agent", "mcp")
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPut, groupPath+"mcp", strings.NewReader("body"))
+	req.Header.Set(versionHeader, "2")
+	req.Header.Set(contextHeader, "sdk-test")
+	req.Header.Set(batchHeader, "batch-1")
+	req.Header.Set(minuteHeader, "60")
+	response := httptest.NewRecorder()
+	relay.ServeHTTP(response, req)
+	require.Equal(t, http.StatusBadGateway, response.Code)
+	_, err = os.Stat(filepath.Join(run, "push-mcp.accepted.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestRelayDoesNotFollowGatewayRedirect(t *testing.T) {
@@ -107,8 +120,9 @@ func TestRelayDoesNotFollowGatewayRedirect(t *testing.T) {
 	defer server.Close()
 	relay, err := newRelay(server.URL, "", t.TempDir(), "integration", "agent", "mcp")
 	require.NoError(t, err)
-	batch := receipt{InstanceType: "mcp", BatchID: "test"}
-	status, err := relay.forward(context.Background(), http.Header{}, batch, nil)
+	batch := batchRecord{InstanceType: "mcp", BatchID: "test"}
+	status, receipt, err := relay.forward(context.Background(), http.Header{}, batch, nil)
 	require.Equal(t, http.StatusBadGateway, status)
+	require.Empty(t, receipt)
 	require.ErrorContains(t, err, "307")
 }

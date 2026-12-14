@@ -37,7 +37,8 @@
 | `run-cloud-push.sh` | 真实 Polaris | 真实示例二进制 | Pushgateway 已接收的本次运行批次记录 |
 
 真实运行脚本会验证注册、发现、AgentCard metadata、MCP metadata、MCP
-Service Contract 工具、A2A 单次与流式调用、MCP Tool 调用以及最终 v2 调用指标。
+Service Contract 工具、A2A 单次与流式调用和 MCP Tool 调用。本地 Pull 验证导出的
+指标内容；云端 Push 只验证 Pushgateway 是否接收 Agent 和 MCP 批次。
 
 它们不验证生产 Pushgateway 持久化、Barad 接入、留存、去重或完整生产监控链路。
 
@@ -255,13 +256,13 @@ POLARIS_SERVER=<polaris-host> \
   --pushgateway-address http://<pushgateway>:9091
 ```
 
-增加 `--scenario mixed` 可以通过 Pushgateway 验证同一组失败和耗时场景。
+增加 `--scenario mixed` 会通过 Pushgateway 发送同一组失败和耗时调用，云端通过条件
+仍然是远端接收成功。
 
 脚本用本次运行的独立归属标记创建两个 Polaris 服务，再启动提供方和主调端。
 本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。网关返回 HTTP 200 或 202 后，
 将原始正文和批次元数据写到 `push-receipts/`。
-同批重投只累计一次，跨完成分钟的样本也会合并到本次运行的类型指标文件中。
-这些记录只验证转发正文和 HTTP 接收，不证明持久化。
+相同批次号只记录一次。原始记录只用于排查，云端脚本不会解析或断言其中的指标正文。
 
 目标网关需提供以下现有分组写入路径。
 
@@ -273,13 +274,19 @@ PUT /metrics/job/polaris-client/callee_instance_type/mcp
 网关返回 HTTP 200 或 202 即视为接收成功。网关开启写鉴权时，通过
 `PUSHGATEWAY_TOKEN` 为转发的 PUT 配置 Bearer Token。
 
-默认场景下，每类有两组序列、14 个样本。Agent 对应 `SendMessage` 和
-`SendStreamingMessage`。MCP 对应 `tools/call` 的 `get_weather` 和 `add`。
-每组应有一次总数、一次成功、零次 4xx、零次 5xx 和大于零的耗时。mixed 场景
-每类有四组序列、28 个样本。
+以下两个接收标记都存在后，云端运行通过：
 
-已接收批次记录用于核对网关收到的指标。持久化和 Barad 查数使用记录中的命名空间、
-服务和完成分钟单独验证。
+```text
+push-agent.accepted.json
+push-mcp.accepted.json
+```
+
+标记记录 SDKContextID、批次号、完成分钟、网关状态，以及可选的匹配回执。云端环境
+不验证 Prometheus 正文。
+
+指标内容由本地 `go test ./integration/monitoring` 验证。`TestPushCallMetrics`
+会解析实际 Prometheus 文本，核对七项指标、标签、批次头、数值以及 Agent/MCP
+隔离。云端原始记录可供人工排查。持久化和 Barad 查数属于网关侧独立验证。
 
 ## 服务名与清理
 
@@ -318,7 +325,7 @@ integration/monitoring/.logs/<run-id>-<mode>/
 - `run.log`
 - Agent、MCP 和 caller 进程日志
 - Polaris 实例和 MCP Contract 响应
-- Pull 快照，或 Push 已接收批次记录及汇总指标
+- Pull 快照，或 Push 原始批次记录及接收标记
 - 指标验证输出
 - 不包含 Token 的 `state.env` 和 `processes.tsv`
 

@@ -202,24 +202,3 @@ verify_mixed_pull_metrics() {
     verify_mixed_agent_series "${file}" true || return 1
     verify_mixed_mcp_series "${file}" true || return 1
 }
-
-verify_mixed_push_metrics() {
-    local file="$1"
-    local instance_type="$2"
-    local total_lines all_lines
-    total_lines="$(grep -c '^upstream_rq_total{' "${file}" || true)"
-    all_lines="$(grep -c '^upstream_rq_' "${file}" || true)"
-    [[ "${total_lines}" == "4" ]] || {
-        log_err "mixed ${instance_type} push group contains ${total_lines} call series, want 4"
-        return 1
-    }
-    [[ "${all_lines}" == "28" ]] || {
-        log_err "mixed ${instance_type} push group contains ${all_lines} call samples, want 28"
-        return 1
-    }
-    if [[ "${instance_type}" == "agent" ]]; then
-        verify_mixed_agent_series "${file}" false || return 1
-    else
-        verify_mixed_mcp_series "${file}" false || return 1
-    fi
-}

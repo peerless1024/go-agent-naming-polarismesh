@@ -190,7 +190,8 @@ POLARIS_CONSOLE_TOKEN only when the target environment enables authentication.
 
 The run scripts remove the Polaris services confirmed to belong to the run.
 Use --keep-remote to retain them. The push runner keeps the accepted gateway
-batch records and the corresponding metrics files in the run logs.
+batch records and acceptance markers in the run logs. Metric content is
+validated by the local Go integration tests, not by the cloud runner.
 
 Interrupted run cleanup:
   ./cleanup.sh --latest

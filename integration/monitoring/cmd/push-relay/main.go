@@ -20,20 +20,15 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	dto "github.com/prometheus/client_model/go"
-	"github.com/prometheus/common/expfmt"
 )
 
 const (
@@ -43,15 +38,27 @@ const (
 	contextHeader = "X-Polaris-Metrics-SDK-Context-ID"
 	batchHeader   = "X-Polaris-Metrics-Batch-ID"
 	minuteHeader  = "X-Polaris-Metrics-Completed-Minute"
+	receiptHeader = "X-Polaris-Metrics-Accepted-Batch-ID"
 	maxBody       = 16 << 20
 )
 
-type receipt struct {
-	SDKContextID string `json:"sdk_context_id"`
-	BatchID      string `json:"batch_id"`
-	Minute       int64  `json:"completed_minute"`
-	InstanceType string `json:"callee_instance_type"`
-	Body         string `json:"prometheus_text"`
+type batchRecord struct {
+	SDKContextID   string `json:"sdk_context_id"`
+	BatchID        string `json:"batch_id"`
+	Minute         int64  `json:"completed_minute"`
+	InstanceType   string `json:"callee_instance_type"`
+	GatewayStatus  int    `json:"gateway_status"`
+	GatewayReceipt string `json:"gateway_receipt,omitempty"`
+	Body           string `json:"prometheus_text"`
+}
+
+type acceptedBatch struct {
+	SDKContextID   string `json:"sdk_context_id"`
+	BatchID        string `json:"batch_id"`
+	Minute         int64  `json:"completed_minute"`
+	InstanceType   string `json:"callee_instance_type"`
+	GatewayStatus  int    `json:"gateway_status"`
+	GatewayReceipt string `json:"gateway_receipt,omitempty"`
 }
 
 type relay struct {
@@ -62,11 +69,11 @@ type relay struct {
 	namespace string
 	services  map[string]string
 
-	mu       sync.Mutex
-	receipts map[receiptKey]receipt
+	mu      sync.Mutex
+	records map[recordKey]batchRecord
 }
 
-type receiptKey struct {
+type recordKey struct {
 	InstanceType string
 	SDKContextID string
 	BatchID      string
@@ -111,7 +118,7 @@ func newRelay(address, token, dir, namespace, agent, mcp string) (*relay, error)
 	}
 	return &relay{
 		upstream: upstream, token: token, dir: dir, namespace: namespace,
-		services: map[string]string{"agent": agent, "mcp": mcp}, receipts: make(map[receiptKey]receipt),
+		services: map[string]string{"agent": agent, "mcp": mcp}, records: make(map[recordKey]batchRecord),
 		client: &http.Client{Timeout: 4 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
@@ -131,9 +138,9 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	instanceType, matchesPath := strings.CutPrefix(r.URL.Path, groupPath)
-	service, validType := p.services[instanceType]
+	_, validType := p.services[instanceType]
 	minute, err := strconv.ParseInt(r.Header.Get(minuteHeader), 10, 64)
-	batch := receipt{SDKContextID: r.Header.Get(contextHeader), BatchID: r.Header.Get(batchHeader),
+	batch := batchRecord{SDKContextID: r.Header.Get(contextHeader), BatchID: r.Header.Get(batchHeader),
 		InstanceType: instanceType, Minute: minute}
 	if !matchesPath || !validType || r.URL.RawQuery != "" || r.Header.Get(versionHeader) != "2" ||
 		batch.SDKContextID == "" || batch.BatchID == "" || err != nil || minute <= 0 || minute%60 != 0 {
@@ -146,19 +153,16 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read batch body", http.StatusBadRequest)
 		return
 	}
-	if err := validateBody(body, p.namespace, service); err != nil {
-		log.Printf("%s batch failed membership check: %v", instanceType, err)
-		http.Error(w, "batch has invalid metrics or has samples outside this monitoring run", http.StatusBadRequest)
-		return
-	}
 	batch.Body = string(body)
 
-	status, err := p.forward(r.Context(), r.Header, batch, body)
+	status, receipt, err := p.forward(r.Context(), r.Header, batch, body)
 	if err != nil {
 		log.Printf("%s push failed: %v", instanceType, err)
 		http.Error(w, "gateway delivery failed, see push-relay.log", status)
 		return
 	}
+	batch.GatewayStatus = status
+	batch.GatewayReceipt = receipt
 	if err := p.record(batch); err != nil {
 		log.Printf("record %s batch: %v", instanceType, err)
 		http.Error(w, "cannot record accepted gateway batch", http.StatusServiceUnavailable)
@@ -167,11 +171,11 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-func (p *relay) forward(ctx context.Context, headers http.Header, batch receipt, body []byte) (int, error) {
+func (p *relay) forward(ctx context.Context, headers http.Header, batch batchRecord, body []byte) (int, string, error) {
 	target := p.upstream.JoinPath(groupPath + batch.InstanceType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target.String(), bytes.NewReader(body))
 	if err != nil {
-		return http.StatusBadGateway, err
+		return http.StatusBadGateway, "", err
 	}
 	for _, key := range []string{versionHeader, contextHeader, batchHeader, minuteHeader, "Content-Type"} {
 		req.Header.Set(key, headers.Get(key))
@@ -181,74 +185,37 @@ func (p *relay) forward(ctx context.Context, headers http.Header, batch receipt,
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return http.StatusBadGateway, err
+		return http.StatusBadGateway, "", err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	receipt := resp.Header.Get(receiptHeader)
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusAccepted:
-		return resp.StatusCode, nil
+		if receipt != "" && receipt != batch.BatchID {
+			return http.StatusBadGateway, "", fmt.Errorf("upstream returned a receipt for a different batch")
+		}
+		return resp.StatusCode, receipt, nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
-		return http.StatusBadGateway, fmt.Errorf("upstream does not serve the metrics endpoint (HTTP %d)", resp.StatusCode)
+		return http.StatusBadGateway, "", fmt.Errorf("upstream does not serve the metrics endpoint (HTTP %d)", resp.StatusCode)
 	default:
 		status := resp.StatusCode
 		if status < http.StatusBadRequest {
 			status = http.StatusBadGateway
 		}
-		return status, fmt.Errorf("upstream returned HTTP %d", resp.StatusCode)
+		return status, "", fmt.Errorf("upstream returned HTTP %d", resp.StatusCode)
 	}
 }
 
-func validateBody(body []byte, namespace, service string) error {
-	var parser expfmt.TextParser
-	families, err := parser.TextToMetricFamilies(bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	if len(families["upstream_rq_total"].GetMetric()) == 0 {
-		return errors.New("missing upstream_rq_total")
-	}
-	for name, family := range families {
-		if !strings.HasPrefix(name, "upstream_rq_") || family.GetType() != dto.MetricType_GAUGE {
-			return fmt.Errorf("unexpected metric %q", name)
-		}
-		for _, m := range family.GetMetric() {
-			var gotNS, gotService string
-			for _, label := range m.GetLabel() {
-				switch label.GetName() {
-				case "callee_namespace":
-					gotNS = label.GetValue()
-				case "callee_service":
-					gotService = label.GetValue()
-				}
-			}
-			if gotNS != namespace || gotService != service {
-				return fmt.Errorf("unexpected namespace or service in %q", name)
-			}
-		}
-	}
-	return nil
-}
-
-func (p *relay) record(batch receipt) error {
+func (p *relay) record(batch batchRecord) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	key := receiptKey{batch.InstanceType, batch.SDKContextID, batch.BatchID}
-	if previous, ok := p.receipts[key]; ok {
-		if previous != batch {
-			return errors.New("receipt key already recorded for a different batch")
+	key := recordKey{batch.InstanceType, batch.SDKContextID, batch.BatchID}
+	if previous, ok := p.records[key]; ok {
+		if previous.Minute != batch.Minute || previous.Body != batch.Body {
+			return errors.New("batch key already recorded for different metrics")
 		}
 		return nil
-	}
-	batches := []receipt{batch}
-	for _, previous := range p.receipts {
-		if previous.InstanceType == batch.InstanceType {
-			batches = append(batches, previous)
-		}
-	}
-	content, err := aggregate(batches)
-	if err != nil {
-		return err
 	}
 	data, err := json.Marshal(batch)
 	if err != nil {
@@ -259,75 +226,19 @@ func (p *relay) record(batch receipt) error {
 	if err := writeAtomic(path, data); err != nil {
 		return err
 	}
-	if err := writeAtomic(filepath.Join(p.dir, "push-"+batch.InstanceType+".metrics"), content); err != nil {
+	accepted, err := json.Marshal(acceptedBatch{
+		SDKContextID: batch.SDKContextID, BatchID: batch.BatchID, Minute: batch.Minute,
+		InstanceType: batch.InstanceType, GatewayStatus: batch.GatewayStatus,
+		GatewayReceipt: batch.GatewayReceipt,
+	})
+	if err != nil {
 		return err
 	}
-	p.receipts[key] = batch
+	if err := writeAtomic(filepath.Join(p.dir, "push-"+batch.InstanceType+".accepted.json"), accepted); err != nil {
+		return err
+	}
+	p.records[key] = batch
 	return nil
-}
-
-func aggregate(batches []receipt) ([]byte, error) {
-	families := make(map[string]*dto.MetricFamily)
-	series := make(map[string]map[string]*dto.Metric)
-	for _, batch := range batches {
-		var parser expfmt.TextParser
-		input, err := parser.TextToMetricFamilies(strings.NewReader(batch.Body))
-		if err != nil {
-			return nil, err
-		}
-		for name, family := range input {
-			if families[name] == nil {
-				families[name] = &dto.MetricFamily{Name: family.Name, Help: family.Help, Type: family.Type}
-				series[name] = make(map[string]*dto.Metric)
-			}
-			for _, sample := range family.GetMetric() {
-				sort.Slice(sample.Label, func(i, j int) bool { return sample.Label[i].GetName() < sample.Label[j].GetName() })
-				var b strings.Builder
-				for _, label := range sample.Label {
-					b.WriteString(label.GetName())
-					b.WriteString(strconv.Quote(label.GetValue()))
-				}
-				key := b.String()
-				current := series[name][key]
-				if current == nil {
-					series[name][key] = sample
-					continue
-				}
-				value := sample.GetGauge().GetValue()
-				previous := current.GetGauge().GetValue()
-				switch name {
-				case "upstream_rq_min_timeout":
-					value = math.Min(previous, value)
-				case "upstream_rq_max_timeout":
-					value = math.Max(previous, value)
-				default:
-					value += previous
-				}
-				current.Gauge.Value = &value
-			}
-		}
-	}
-	names := make([]string, 0, len(families))
-	for name := range families {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var out bytes.Buffer
-	for _, name := range names {
-		family := families[name]
-		keys := make([]string, 0, len(series[name]))
-		for key := range series[name] {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			family.Metric = append(family.Metric, series[name][key])
-		}
-		if _, err := expfmt.MetricFamilyToText(&out, family); err != nil {
-			return nil, err
-		}
-	}
-	return out.Bytes(), nil
 }
 
 func writeAtomic(path string, contents []byte) error {

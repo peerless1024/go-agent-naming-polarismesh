@@ -996,35 +996,31 @@ start_push_relay() {
     export POLARIS_PUSHGATEWAY_ADDRESS
 }
 
-poll_push_metrics() {
+poll_push_acceptance() {
     local timeout_seconds deadline agent_file mcp_file last_error
     timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
     deadline=$((SECONDS + timeout_seconds))
-    agent_file="${RUN_DIR}/push-agent.metrics"
-    mcp_file="${RUN_DIR}/push-mcp.metrics"
-    last_error="${RUN_DIR}/push.verify.log"
+    agent_file="${RUN_DIR}/push-agent.accepted.json"
+    mcp_file="${RUN_DIR}/push-mcp.accepted.json"
+    last_error="${RUN_DIR}/push.acceptance.log"
     : > "${last_error}"
     while ((SECONDS < deadline)); do
         if [[ -s "${agent_file}" && -s "${mcp_file}" ]]; then
-            if [[ "${SCENARIO}" == "mixed" ]]; then
-                if {
-                    verify_mixed_push_metrics "${agent_file}" agent &&
-                        verify_mixed_push_metrics "${mcp_file}" mcp
-                } > "${last_error}" 2>&1; then
-                    log_ok "Agent and MCP metrics verified from batches accepted by Pushgateway"
-                    return 0
-                fi
-            elif {
-                verify_push_metrics "${agent_file}" agent 2 &&
-                    verify_push_metrics "${mcp_file}" mcp 2
+            if {
+                jq -e '.callee_instance_type == "agent" and
+                    (.gateway_status == 200 or .gateway_status == 202) and
+                    .sdk_context_id != "" and .batch_id != ""' "${agent_file}" &&
+                    jq -e '.callee_instance_type == "mcp" and
+                    (.gateway_status == 200 or .gateway_status == 202) and
+                    .sdk_context_id != "" and .batch_id != ""' "${mcp_file}"
             } > "${last_error}" 2>&1; then
-                log_ok "Agent and MCP metrics verified from batches accepted by Pushgateway"
+                log_ok "Pushgateway accepted Agent and MCP batches"
                 return 0
             fi
         fi
         sleep 1
     done
-    log_err "timed out verifying the run's accepted Pushgateway batches"
+    log_err "timed out waiting for Pushgateway to accept Agent and MCP batches"
     cat "${last_error}" >&2 || true
     tail -n 40 "${RUN_DIR}/push-relay.log" >&2 || true
     return 1
