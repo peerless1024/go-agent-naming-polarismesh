@@ -383,13 +383,20 @@ interface 表。
   启用后由 Resolver 注册 A2A 完成回调。等待输入或认证、已提交及取消记为 `unknown`。
 - **Agent 调 MCP**。将 `PoolConfig.Reporter` 设为 `ConsumerAPI`。选中实例后每次
   `CallTool` 上报一次。`PoolConfig.OnCallCompletion` 可取得 Tool 名、注册入口路径、
-  完成时间和最后一次 Tool POST 的 HTTP 状态。用自定义 handler 替换适配器 handler 时，
-  观测到的 HTTP 状态为 `0`。
-  Tasks 模式（`WithTasks`）的提交请求同样会被观测：适配器读取提交 body 但不恢复
-  `GetBody`，提交仍然不可重放；`tasks/get` 轮询不会覆盖 Tool POST 的状态。
-  超过 1 MiB 的 Tasks body 保持流式发送，HTTP 状态记为 `0`。指标标签保留合法
-  Tool 名；空值、含控制字符或超长名称归一为 `__invalid__`，单个 Pool 超过
-  1024 个不同名称后归一为 `__overflow__`；`ToolCallCompletion.ToolName` 仍保留原值。
+  完成时间和最后一次 Tool POST 尝试的 HTTP 状态。适配器从请求 context 获取 MCP 方法，
+  支持大请求和 Tasks 模式（`WithTasks`）的提交，排除 `tasks/get` 轮询和重定向后的 GET。
+  Tasks 提交仍不可重放。请求没有收到响应，或自定义 handler 或 Connector 绕开 HTTP
+  观测时，状态记为 `0`。空值、含控制字符、非法 UTF-8 或超长名称归一为
+  `__invalid__`。单个 Pool 超过 1024 个不同名称后，新名称归一为 `__overflow__`。
+  合法名称去除开头的反斜杠后与占位值相同时，指标标签会加一个前导反斜杠。
+  `ToolCallCompletion.ToolName` 保留原值。
+
+每个 Resolver 和 Pool 各用一个后台 worker 向 Reporter 提交结果。队列最多等待
+256 条，满时丢弃新样本。Reporter 返回错误或样本被丢弃时会限频告警。
+`PoolConfig.OnCallCompletion` 仍在调用中同步执行。请先关闭 Resolver 和 Pool，再销毁
+SDKContext。各自的 `Close` 最多等一秒发送已接受的样本，超时后丢弃剩余队列。
+已经开始的 Reporter 调用可能在关闭后结束。Resolver 停止接收样本后才完成的 A2A
+调用仍正常交付业务结果。
 
 在北极星 SDK 配置中启用 `global.statReporter` 以导出指标。推送到 Pushgateway 时，
 将 Prometheus 上报器配置为 `push` 模式，并设置 `reportVersion: 2`。SDK 导出七项
@@ -439,9 +446,9 @@ New -> Prepare -> Serve -> 停止服务 -> Runtime.Close
 
 ## 开发
 
-本功能分支在 `go.mod` 中通过远程 `replace` 固定 `trpc-a2a-go/v2` 观测提交和
-polaris-go v2 提交。包含这两项能力的上游版本发布前，下游应用使用本分支时需在
-自己的 `go.mod` 或 `go.work` 中配置相同的 `replace`。
+本功能分支在 `go.mod` 中通过三条远程 `replace` 固定 `trpc-a2a-go/v2` 完成观测、
+polaris-go v2 指标以及 `trpc-mcp-go` 请求方法 context 的提交。对应的上游版本发布前，
+下游应用使用本分支时需把这三条 `replace` 复制到自己的 `go.mod` 或 `go.work`。
 
 通用 naming 适配层固定为 `trpc-naming-polarismesh v1.1.0`，不使用本地路径 replace。
 

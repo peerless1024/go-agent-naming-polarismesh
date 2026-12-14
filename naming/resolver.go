@@ -75,7 +75,7 @@ type Resolver struct {
 	service         string
 	timeout         time.Duration
 	lister          InstanceLister
-	reporter        CallResultReporter
+	reporter        *adaptermetrics.CallReporter
 	protocolBinding string
 	expectedName    string
 	rejectProtected bool
@@ -135,12 +135,11 @@ func NewResolver(options ResolverOptions) *Resolver {
 	if reporter == nil {
 		reporter, _ = options.Lister.(CallResultReporter)
 	}
-	return &Resolver{
+	resolver := &Resolver{
 		namespace:       options.Namespace,
 		service:         options.Service,
 		timeout:         options.Timeout,
 		lister:          options.Lister,
-		reporter:        reporter,
 		protocolBinding: options.ProtocolBinding,
 		expectedName:    options.ExpectedAgentName,
 		rejectProtected: options.RejectPushEmptyProtection,
@@ -150,6 +149,10 @@ func NewResolver(options ResolverOptions) *Resolver {
 		now:             time.Now,
 		closedCh:        make(chan struct{}),
 	}
+	if reporter != nil {
+		resolver.reporter = adaptermetrics.NewCallReporter(reporter.UpdateServiceCallResult, model.InstanceTypeA2A)
+	}
+	return resolver
 }
 
 func (r *Resolver) bindingStateReadOnlyLocked(protocolBinding string) *resolverBindingState {
@@ -426,15 +429,15 @@ type RegistrationSnapshot struct {
 	TTL              time.Duration
 }
 
-// Close releases resolver state. It does not close SDK contexts or clients
-// owned by callers.
+// Close releases resolver state and gives queued call reports up to one second
+// to drain. SDK contexts and clients remain owned by callers.
 func (r *Resolver) Close() error {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil
 	}
 	r.closed = true
@@ -445,6 +448,10 @@ func (r *Resolver) Close() error {
 		state.latestCandidates = nil
 	}
 	r.bindingStates = nil
+	r.mu.Unlock()
+	if r.reporter != nil {
+		r.reporter.Close()
+	}
 	return nil
 }
 

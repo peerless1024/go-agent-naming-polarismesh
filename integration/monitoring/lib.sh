@@ -1,0 +1,1132 @@
+#!/usr/bin/env bash
+# Shared helpers for real Polaris monitoring verification.
+#
+# The local runner validates the caller's Prometheus pull endpoint. The cloud
+# runner validates the two v2 Pushgateway groups produced by the same caller.
+# Tokens are read from environment variables and are never written to state,
+# logs, or packaged materials.
+
+set -euo pipefail
+
+MONITORING_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MONITORING_REPO_ROOT="$(cd "${MONITORING_SCRIPT_DIR}/../.." && pwd)"
+MONITORING_OWNER="trpc-agent-naming-polarismesh-examples"
+
+MONITORING_MODE=""
+POLARIS_SERVER="${POLARIS_SERVER:-}"
+POLARIS_GRPC_PORT="${POLARIS_GRPC_PORT:-8091}"
+POLARIS_HTTP_PORT="${POLARIS_HTTP_PORT:-8090}"
+POLARIS_TOKEN="${POLARIS_TOKEN:-}"
+POLARIS_SERVICE_TOKEN="${POLARIS_SERVICE_TOKEN:-${POLARIS_TOKEN}}"
+POLARIS_CONSOLE_TOKEN="${POLARIS_CONSOLE_TOKEN:-${POLARIS_TOKEN}}"
+NAMESPACE="${NAMESPACE:-go-agent-naming-examples}"
+RUN_ID="${RUN_ID:-}"
+AGENT_SERVICE="${AGENT_SERVICE:-}"
+MCP_SERVICE="${MCP_SERVICE:-}"
+HOST="${HOST:-127.0.0.1}"
+CALL_TIMEOUT="${CALL_TIMEOUT:-15s}"
+METRICS_PORT="${METRICS_PORT:-28081}"
+METRICS_INTERVAL="${METRICS_INTERVAL:-15s}"
+PUSHGATEWAY_ADDRESS="${POLARIS_PUSHGATEWAY_ADDRESS:-}"
+PUSHGATEWAY_TOKEN="${PUSHGATEWAY_TOKEN:-}"
+VERIFY_TIMEOUT="${VERIFY_TIMEOUT:-90s}"
+LOG_BASE="${LOG_BASE:-${MONITORING_SCRIPT_DIR}/.logs}"
+BIN_DIR="${BIN_DIR:-}"
+GO_BIN="${GO_BIN:-go}"
+KEEP_REMOTE=false
+KEEP_PUSHGATEWAY=false
+REMOTE_CLEANUP_DRY_RUN=false
+DEBUG=false
+SHOW_HELP=false
+
+RUN_DIR=""
+RUN_LOG=""
+STATE_FILE=""
+PROCESS_FILE=""
+CONFIG_FILE=""
+AGENT_BIN=""
+MCP_BIN=""
+CALLER_BIN=""
+REMOTE_READY=false
+PUSH_READY=false
+CLEANUP_DONE=false
+FINAL_RC=0
+
+PROCESS_PIDS=()
+PROCESS_ROLES=()
+PROCESS_LOGS=()
+PROCESS_STARTS=()
+PROCESS_COMMANDS=()
+
+log_info() { printf '[INFO] %s\n' "$*"; }
+log_ok() { printf '[OK] %s\n' "$*"; }
+log_warn() { printf '[WARN] %s\n' "$*" >&2; }
+log_err() { printf '[ERROR] %s\n' "$*" >&2; }
+
+die() {
+    log_err "$*"
+    exit 1
+}
+
+if [[ -f "${MONITORING_SCRIPT_DIR}/lib/cleanup_common.sh" ]]; then
+    # shellcheck source=lib/cleanup_common.sh
+    source "${MONITORING_SCRIPT_DIR}/lib/cleanup_common.sh"
+elif [[ -f "${MONITORING_REPO_ROOT}/internal/scripts/cleanup_common.sh" ]]; then
+    # shellcheck source=../../internal/scripts/cleanup_common.sh
+    source "${MONITORING_REPO_ROOT}/internal/scripts/cleanup_common.sh"
+else
+    die "cleanup_common.sh not found"
+fi
+
+require_bin() {
+    command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
+}
+
+duration_seconds() {
+    local value="$1"
+    if [[ "${value}" =~ ^[0-9]+$ ]]; then
+        printf '%s\n' "${value}"
+    elif [[ "${value}" =~ ^([0-9]+)s$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+    elif [[ "${value}" =~ ^([0-9]+)m$ ]]; then
+        printf '%s\n' "$((BASH_REMATCH[1] * 60))"
+    elif [[ "${value}" =~ ^([0-9]+)h$ ]]; then
+        printf '%s\n' "$((BASH_REMATCH[1] * 3600))"
+    else
+        die "invalid duration: ${value}"
+    fi
+}
+
+parse_common_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --polaris-server)
+                POLARIS_SERVER="${2:-}"
+                shift 2
+                ;;
+            --polaris-server=*)
+                POLARIS_SERVER="${1#*=}"
+                shift
+                ;;
+            --polaris-grpc-port)
+                POLARIS_GRPC_PORT="${2:-}"
+                shift 2
+                ;;
+            --polaris-grpc-port=*)
+                POLARIS_GRPC_PORT="${1#*=}"
+                shift
+                ;;
+            --polaris-http-port)
+                POLARIS_HTTP_PORT="${2:-}"
+                shift 2
+                ;;
+            --polaris-http-port=*)
+                POLARIS_HTTP_PORT="${1#*=}"
+                shift
+                ;;
+            --namespace)
+                NAMESPACE="${2:-}"
+                shift 2
+                ;;
+            --namespace=*)
+                NAMESPACE="${1#*=}"
+                shift
+                ;;
+            --run-id)
+                RUN_ID="${2:-}"
+                shift 2
+                ;;
+            --run-id=*)
+                RUN_ID="${1#*=}"
+                shift
+                ;;
+            --agent-service)
+                AGENT_SERVICE="${2:-}"
+                shift 2
+                ;;
+            --agent-service=*)
+                AGENT_SERVICE="${1#*=}"
+                shift
+                ;;
+            --mcp-service)
+                MCP_SERVICE="${2:-}"
+                shift 2
+                ;;
+            --mcp-service=*)
+                MCP_SERVICE="${1#*=}"
+                shift
+                ;;
+            --host)
+                HOST="${2:-}"
+                shift 2
+                ;;
+            --host=*)
+                HOST="${1#*=}"
+                shift
+                ;;
+            --timeout)
+                CALL_TIMEOUT="${2:-}"
+                shift 2
+                ;;
+            --timeout=*)
+                CALL_TIMEOUT="${1#*=}"
+                shift
+                ;;
+            --metrics-port)
+                METRICS_PORT="${2:-}"
+                shift 2
+                ;;
+            --metrics-port=*)
+                METRICS_PORT="${1#*=}"
+                shift
+                ;;
+            --metrics-interval)
+                METRICS_INTERVAL="${2:-}"
+                shift 2
+                ;;
+            --metrics-interval=*)
+                METRICS_INTERVAL="${1#*=}"
+                shift
+                ;;
+            --pushgateway-address)
+                PUSHGATEWAY_ADDRESS="${2:-}"
+                shift 2
+                ;;
+            --pushgateway-address=*)
+                PUSHGATEWAY_ADDRESS="${1#*=}"
+                shift
+                ;;
+            --verify-timeout)
+                VERIFY_TIMEOUT="${2:-}"
+                shift 2
+                ;;
+            --verify-timeout=*)
+                VERIFY_TIMEOUT="${1#*=}"
+                shift
+                ;;
+            --log-dir)
+                LOG_BASE="${2:-}"
+                shift 2
+                ;;
+            --log-dir=*)
+                LOG_BASE="${1#*=}"
+                shift
+                ;;
+            --bin-dir)
+                BIN_DIR="${2:-}"
+                shift 2
+                ;;
+            --bin-dir=*)
+                BIN_DIR="${1#*=}"
+                shift
+                ;;
+            --keep-remote)
+                KEEP_REMOTE=true
+                shift
+                ;;
+            --keep-pushgateway)
+                KEEP_PUSHGATEWAY=true
+                shift
+                ;;
+            --debug)
+                DEBUG=true
+                shift
+                ;;
+            -h|--help)
+                SHOW_HELP=true
+                shift
+                ;;
+            *)
+                die "unknown option: $1"
+                ;;
+        esac
+    done
+}
+
+validate_common() {
+    require_bin curl
+    require_bin jq
+    require_bin awk
+    require_bin ps
+
+    [[ -n "${POLARIS_SERVER}" ]] ||
+        die "--polaris-server or POLARIS_SERVER is required"
+    [[ "${POLARIS_SERVER}" != *"://"* ]] ||
+        die "POLARIS_SERVER must be a host or IP without a URL scheme"
+    [[ "${POLARIS_SERVER}" != *"/"* ]] ||
+        die "POLARIS_SERVER must not contain a path"
+    [[ "${POLARIS_SERVER}" != *":"* ]] ||
+        die "POLARIS_SERVER must not contain a port; use --polaris-grpc-port and --polaris-http-port"
+    [[ "${POLARIS_GRPC_PORT}" =~ ^[0-9]+$ ]] ||
+        die "invalid Polaris gRPC port: ${POLARIS_GRPC_PORT}"
+    [[ "${POLARIS_HTTP_PORT}" =~ ^[0-9]+$ ]] ||
+        die "invalid Polaris HTTP port: ${POLARIS_HTTP_PORT}"
+    ((POLARIS_GRPC_PORT > 0 && POLARIS_GRPC_PORT <= 65535)) ||
+        die "Polaris gRPC port is out of range: ${POLARIS_GRPC_PORT}"
+    ((POLARIS_HTTP_PORT > 0 && POLARIS_HTTP_PORT <= 65535)) ||
+        die "Polaris HTTP port is out of range: ${POLARIS_HTTP_PORT}"
+    [[ "${METRICS_PORT}" =~ ^[0-9]+$ ]] ||
+        die "invalid metrics port: ${METRICS_PORT}"
+    ((METRICS_PORT > 0 && METRICS_PORT <= 65535)) ||
+        die "metrics port is out of range: ${METRICS_PORT}"
+    [[ -n "${NAMESPACE}" ]] || die "namespace must not be empty"
+    [[ -n "${HOST}" ]] || die "host must not be empty"
+
+    if [[ -z "${RUN_ID}" ]]; then
+        RUN_ID="$(date '+%Y%m%d-%H%M%S')"
+    fi
+    [[ "${RUN_ID}" =~ ^[A-Za-z0-9._-]+$ ]] ||
+        die "run ID may contain only letters, digits, dots, underscores, and hyphens"
+
+    if [[ -z "${AGENT_SERVICE}" ]]; then
+        AGENT_SERVICE="gan-monitor-${RUN_ID}-agent"
+    fi
+    if [[ -z "${MCP_SERVICE}" ]]; then
+        MCP_SERVICE="gan-monitor-${RUN_ID}-mcp"
+    fi
+    [[ "${AGENT_SERVICE}" =~ ^[A-Za-z0-9._-]+$ ]] ||
+        die "invalid Agent service name: ${AGENT_SERVICE}"
+    [[ "${MCP_SERVICE}" =~ ^[A-Za-z0-9._-]+$ ]] ||
+        die "invalid MCP service name: ${MCP_SERVICE}"
+    [[ "${AGENT_SERVICE}" != "${MCP_SERVICE}" ]] ||
+        die "Agent and MCP service names must differ"
+
+    duration_seconds "${CALL_TIMEOUT}" >/dev/null
+    duration_seconds "${METRICS_INTERVAL}" >/dev/null
+    duration_seconds "${VERIFY_TIMEOUT}" >/dev/null
+
+    POLARIS_SERVICE_TOKEN="${POLARIS_SERVICE_TOKEN:-${POLARIS_TOKEN}}"
+    POLARIS_CONSOLE_TOKEN="${POLARIS_CONSOLE_TOKEN:-${POLARIS_TOKEN}}"
+    export POLARIS_SERVER POLARIS_GRPC_PORT POLARIS_HTTP_PORT
+    export POLARIS_TOKEN POLARIS_SERVICE_TOKEN POLARIS_CONSOLE_TOKEN
+    export POLARIS_PUSHGATEWAY_ADDRESS="${PUSHGATEWAY_ADDRESS}"
+
+    if [[ -n "${POLARIS_TOKEN}" || -n "${POLARIS_SERVICE_TOKEN}" ||
+        -n "${POLARIS_CONSOLE_TOKEN}" ]]; then
+        log_info "Polaris authentication: enabled"
+    else
+        log_info "Polaris authentication: disabled"
+    fi
+}
+
+init_run() {
+    MONITORING_MODE="$1"
+    [[ -n "${MONITORING_MODE}" ]] || die "monitoring mode is required"
+
+    RUN_DIR="${LOG_BASE}/${RUN_ID}-${MONITORING_MODE}"
+    [[ ! -e "${RUN_DIR}" ]] ||
+        die "run directory already exists: ${RUN_DIR}"
+    mkdir -p "${RUN_DIR}"
+    RUN_DIR="$(cd "${RUN_DIR}" && pwd)"
+    RUN_LOG="${RUN_DIR}/run.log"
+    STATE_FILE="${RUN_DIR}/state.env"
+    PROCESS_FILE="${RUN_DIR}/processes.tsv"
+    CONFIG_FILE="${RUN_DIR}/monitoring-${MONITORING_MODE}.yaml"
+
+    exec > >(tee -a "${RUN_LOG}") 2>&1
+    trap on_exit EXIT
+
+    write_state
+    log_info "run ID: ${RUN_ID}"
+    log_info "mode: ${MONITORING_MODE}"
+    log_info "Polaris: ${POLARIS_SERVER}:${POLARIS_GRPC_PORT} (Console :${POLARIS_HTTP_PORT})"
+    log_info "namespace: ${NAMESPACE}"
+    log_info "Agent service: ${AGENT_SERVICE}"
+    log_info "MCP service: ${MCP_SERVICE}"
+    log_info "log directory: ${RUN_DIR}"
+}
+
+write_state() {
+    {
+        printf 'MODE=%q\n' "${MONITORING_MODE}"
+        printf 'RUN_ID=%q\n' "${RUN_ID}"
+        printf 'RUN_DIR=%q\n' "${RUN_DIR}"
+        printf 'POLARIS_SERVER=%q\n' "${POLARIS_SERVER}"
+        printf 'POLARIS_GRPC_PORT=%q\n' "${POLARIS_GRPC_PORT}"
+        printf 'POLARIS_HTTP_PORT=%q\n' "${POLARIS_HTTP_PORT}"
+        printf 'NAMESPACE=%q\n' "${NAMESPACE}"
+        printf 'AGENT_SERVICE=%q\n' "${AGENT_SERVICE}"
+        printf 'MCP_SERVICE=%q\n' "${MCP_SERVICE}"
+        printf 'MONITORING_OWNER=%q\n' "${MONITORING_OWNER}"
+        printf 'PUSHGATEWAY_ADDRESS=%q\n' "${PUSHGATEWAY_ADDRESS}"
+        printf 'KEEP_REMOTE=%q\n' "${KEEP_REMOTE}"
+        printf 'KEEP_PUSHGATEWAY=%q\n' "${KEEP_PUSHGATEWAY}"
+    } > "${STATE_FILE}"
+}
+
+resolve_binaries() {
+    local candidate
+    if [[ -n "${BIN_DIR}" ]]; then
+        candidate="${BIN_DIR}"
+    elif [[ -x "${MONITORING_SCRIPT_DIR}/bin/agent-provider" &&
+        -x "${MONITORING_SCRIPT_DIR}/bin/mcp-server" &&
+        -x "${MONITORING_SCRIPT_DIR}/bin/monitoring-caller" ]]; then
+        candidate="${MONITORING_SCRIPT_DIR}/bin"
+    else
+        candidate="${MONITORING_SCRIPT_DIR}/.build/bin"
+        mkdir -p "${candidate}"
+        candidate="$(cd "${candidate}" && pwd)"
+        [[ -f "${MONITORING_REPO_ROOT}/go.mod" ]] ||
+            die "go.mod not found; provide --bin-dir or use a packaged build"
+        require_bin "${GO_BIN}"
+        log_info "building local monitoring binaries"
+        (
+            cd "${MONITORING_REPO_ROOT}"
+            CGO_ENABLED=0 "${GO_BIN}" build -mod=readonly -trimpath \
+                -ldflags="-s -w" -o "${candidate}/agent-provider" \
+                ./examples/a2a-agentcard/provider
+            CGO_ENABLED=0 "${GO_BIN}" build -mod=readonly -trimpath \
+                -ldflags="-s -w" -o "${candidate}/mcp-server" \
+                ./examples/mcp/server
+            CGO_ENABLED=0 "${GO_BIN}" build -mod=readonly -trimpath \
+                -ldflags="-s -w" -o "${candidate}/monitoring-caller" \
+                ./examples/monitoring
+        ) > "${RUN_DIR}/build.log" 2>&1 ||
+            die "failed to build monitoring binaries; inspect ${RUN_DIR}/build.log"
+    fi
+
+    [[ -d "${candidate}" ]] || die "binary directory not found: ${candidate}"
+    candidate="$(cd "${candidate}" && pwd)"
+    AGENT_BIN="${candidate}/agent-provider"
+    MCP_BIN="${candidate}/mcp-server"
+    CALLER_BIN="${candidate}/monitoring-caller"
+    [[ -x "${AGENT_BIN}" ]] || die "Agent provider binary not found: ${AGENT_BIN}"
+    [[ -x "${MCP_BIN}" ]] || die "MCP server binary not found: ${MCP_BIN}"
+    [[ -x "${CALLER_BIN}" ]] || die "monitoring caller binary not found: ${CALLER_BIN}"
+    log_info "binaries: ${candidate}"
+}
+
+console_url() {
+    printf 'http://%s:%s\n' "${POLARIS_SERVER}" "${POLARIS_HTTP_PORT}"
+}
+
+api_request() {
+    local method="$1"
+    local path="$2"
+    local payload="${3:-}"
+    local args=(-sS --max-time 20 -X "${method}" -H "Content-Type: application/json")
+    if [[ -n "${POLARIS_CONSOLE_TOKEN}" ]]; then
+        args+=(-H "X-Polaris-Token: ${POLARIS_CONSOLE_TOKEN}")
+    fi
+    if [[ -n "${payload}" ]]; then
+        args+=(-d "${payload}")
+    fi
+    curl "${args[@]}" "$(console_url)${path}"
+}
+
+api_create_success() {
+    jq -e '
+        (.code == 200000 or .code == 400201) and
+        ([.responses[]? | select(.code != 200000 and .code != 200002 and .code != 400201)] | length == 0)
+    ' >/dev/null 2>&1
+}
+
+api_delete_success() {
+    jq -e '
+        (.code == 200000 or .code == 200002 or .code == 400202) and
+        ([.responses[]? | select(
+            .code != 200000 and .code != 200002 and .code != 400202
+        )] | length == 0)
+    ' >/dev/null 2>&1
+}
+
+ensure_namespace() {
+    local response payload
+    payload="$(jq -cn --arg name "${NAMESPACE}" \
+        '[{name:$name,comment:"go-agent-naming-polarismesh monitoring"}]')"
+    response="$(api_request POST /naming/v1/namespaces "${payload}")" ||
+        die "create namespace request failed"
+    api_create_success <<<"${response}" ||
+        die "create namespace failed: ${response}"
+    log_ok "namespace ready: ${NAMESPACE}"
+}
+
+ensure_service() {
+    local service="$1"
+    local service_type="$2"
+    local response payload
+    payload="$(jq -cn \
+        --arg name "${service}" \
+        --arg namespace "${NAMESPACE}" \
+        --arg service_type "${service_type}" \
+        --arg owner "${MONITORING_OWNER}" \
+        '[{
+            name:$name,
+            namespace:$namespace,
+            service_type:$service_type,
+            comment:"go-agent-naming-polarismesh monitoring",
+            metadata:{"examples.owner":$owner}
+        }]')"
+    response="$(api_request POST /naming/v1/services "${payload}")" ||
+        die "create service ${service} request failed"
+    api_create_success <<<"${response}" ||
+        die "create service ${service} failed: ${response}"
+
+    response="$(api_request GET \
+        "/naming/v1/services?namespace=${NAMESPACE}&name=${service}")" ||
+        die "query service ${service} failed"
+    jq -e \
+        --arg service "${service}" \
+        --arg service_type "${service_type}" \
+        --arg owner "${MONITORING_OWNER}" '
+        .code == 200000 and
+        ([.services[]? | select(
+            .name == $service and
+            .service_type == $service_type and
+            .metadata["examples.owner"] == $owner
+        )] | length == 1)
+    ' >/dev/null 2>&1 <<<"${response}" ||
+        die "refuse to use unowned or incompatible service ${NAMESPACE}/${service}: ${response}"
+    log_ok "service ready: ${NAMESPACE}/${service} (${service_type})"
+}
+
+ensure_remote_resources() {
+    ensure_namespace
+    # Cleanup is safe for absent services and must also run when only one of
+    # the two service creation requests succeeds.
+    REMOTE_READY=true
+    ensure_service "${AGENT_SERVICE}" SERVICE_TYPE_AI_AGENT
+    ensure_service "${MCP_SERVICE}" SERVICE_TYPE_MCP_SERVER
+}
+
+instance_query() {
+    api_request GET \
+        "/naming/v1/instances?namespace=${NAMESPACE}&service=$1"
+}
+
+wait_for_instance() {
+    local service="$1"
+    local identity_key="$2"
+    local pid="${3:-}"
+    local timeout_seconds deadline response
+    timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
+    deadline=$((SECONDS + timeout_seconds))
+    while ((SECONDS < deadline)); do
+        if [[ -n "${pid}" ]] && ! kill -0 "${pid}" 2>/dev/null; then
+            die "${service} process exited before registration"
+        fi
+        response="$(instance_query "${service}")" || true
+        if jq -e \
+            --arg service "${service}" \
+            --arg identity_key "${identity_key}" '
+            .code == 200000 and
+            ([.instances[]? | select(
+                (.healthy == true or .healthy == 1) and
+                ((.isolate // false) == false or .isolate == 0) and
+                .metadata[$identity_key] == $service
+            )] | length == 1)
+        ' >/dev/null 2>&1 <<<"${response}"; then
+            printf '%s\n' "${response}" > "${RUN_DIR}/${service}.instances.json"
+            log_ok "healthy instance registered: ${NAMESPACE}/${service}"
+            return 0
+        fi
+        sleep 1
+    done
+    die "timed out waiting for one healthy instance of ${NAMESPACE}/${service}: ${response}"
+}
+
+wait_for_mcp_contract() {
+    local timeout_seconds deadline response contract_id features
+    timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
+    deadline=$((SECONDS + timeout_seconds))
+    while ((SECONDS < deadline)); do
+        response="$(api_request GET \
+            "/naming/v1/service/contracts?namespace=${NAMESPACE}&service=${MCP_SERVICE}")" || true
+        contract_id="$(jq -r '
+            [.data[]? | select(
+                .type == "mcp" and
+                .protocol == "mcp-streamable-http" and
+                .version == "1.0.0" and
+                (.id // "") != ""
+            ) | .id] | first // empty
+        ' <<<"${response}" 2>/dev/null || true)"
+        if [[ -n "${contract_id}" ]]; then
+            features="$(api_request GET \
+                "/naming/v1/service/contract/features?id=${contract_id}")" || true
+            if jq -e '
+                .code == 200000 and
+                ([.data[]? | select(.name == "get_weather")] | length == 1) and
+                ([.data[]? | select(.name == "add")] | length == 1)
+            ' >/dev/null 2>&1 <<<"${features}"; then
+                printf '%s\n' "${response}" > "${RUN_DIR}/${MCP_SERVICE}.contracts.json"
+                printf '%s\n' "${features}" > "${RUN_DIR}/${MCP_SERVICE}.features.json"
+                log_ok "MCP Service Contract exposes get_weather and add"
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    die "timed out waiting for the MCP Service Contract: ${response}"
+}
+
+record_process() {
+    local pid="$1"
+    local role="$2"
+    local log_file="$3"
+    local start_time="$4"
+    local command="$5"
+    PROCESS_PIDS+=("${pid}")
+    PROCESS_ROLES+=("${role}")
+    PROCESS_LOGS+=("${log_file}")
+    PROCESS_STARTS+=("${start_time}")
+    PROCESS_COMMANDS+=("${command}")
+    printf '%s\t%s\t%s\t%s\t%s\n' \
+        "${pid}" "${role}" "${log_file}" "${start_time}" "${command}" >> "${PROCESS_FILE}"
+}
+
+start_process() {
+    local role="$1"
+    local log_file="$2"
+    shift 2
+    local pid start_time command
+    (
+        cd "${RUN_DIR}"
+        exec "$@"
+    ) > "${log_file}" 2>&1 &
+    pid=$!
+    start_time="$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)"
+    command="$(ps -p "${pid}" -o command= 2>/dev/null | xargs || true)"
+    [[ -n "${start_time}" && -n "${command}" ]] ||
+        die "cannot record ${role} process identity"
+    record_process "${pid}" "${role}" "${log_file}" "${start_time}" "${command}"
+    log_info "started ${role}: pid=${pid}"
+}
+
+wait_for_log() {
+    local role="$1"
+    local pid="$2"
+    local log_file="$3"
+    local pattern="$4"
+    local timeout_seconds deadline
+    timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
+    deadline=$((SECONDS + timeout_seconds))
+    while ((SECONDS < deadline)); do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+            log_err "${role} exited before log pattern: ${pattern}"
+            tail -n 80 "${log_file}" >&2 || true
+            return 1
+        fi
+        if grep -Fq -- "${pattern}" "${log_file}" 2>/dev/null; then
+            log_ok "${role} is ready"
+            return 0
+        fi
+        sleep 1
+    done
+    log_err "${role} did not become ready: ${pattern}"
+    tail -n 80 "${log_file}" >&2 || true
+    return 1
+}
+
+start_providers() {
+    local agent_log="${RUN_DIR}/agent-provider.log"
+    local mcp_log="${RUN_DIR}/mcp-server.log"
+    local agent_pid mcp_pid
+    local debug_args=()
+    if [[ "${DEBUG}" == "true" ]]; then
+        debug_args=(-debug)
+    fi
+
+    start_process agent "${agent_log}" \
+        "${AGENT_BIN}" \
+        -server "${POLARIS_SERVER}" \
+        -polaris-port "${POLARIS_GRPC_PORT}" \
+        -namespace "${NAMESPACE}" \
+        -role agent-b \
+        -service "${AGENT_SERVICE}" \
+        -version v1.0.0 \
+        -host "${HOST}" \
+        -port 0 \
+        -registration-port 1 \
+        -timeout "${CALL_TIMEOUT}" \
+        ${debug_args[@]+"${debug_args[@]}"}
+    agent_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
+
+    start_process mcp "${mcp_log}" \
+        "${MCP_BIN}" \
+        -server "${POLARIS_SERVER}" \
+        -polaris-port "${POLARIS_GRPC_PORT}" \
+        -console-port "${POLARIS_HTTP_PORT}" \
+        -namespace "${NAMESPACE}" \
+        -service "${MCP_SERVICE}" \
+        -host "${HOST}" \
+        -port 0 \
+        -timeout "${CALL_TIMEOUT}" \
+        ${debug_args[@]+"${debug_args[@]}"}
+    mcp_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
+
+    wait_for_log agent "${agent_pid}" "${agent_log}" \
+        "a2a-agentcard provider ready" ||
+        die "Agent provider failed to start"
+    wait_for_log mcp "${mcp_pid}" "${mcp_log}" "MCP server ready" ||
+        die "MCP server failed to start"
+    wait_for_instance "${AGENT_SERVICE}" ai-agent-name "${agent_pid}"
+    wait_for_instance "${MCP_SERVICE}" mcp-server-name "${mcp_pid}"
+    wait_for_mcp_contract
+}
+
+write_runtime_config() {
+    local mode="$1"
+    if [[ "${mode}" == "pull" ]]; then
+        cat > "${CONFIG_FILE}" <<EOF
+global:
+  serverConnector:
+    addresses:
+      - "${POLARIS_SERVER}:${POLARIS_GRPC_PORT}"
+    token: "\${POLARIS_TOKEN}"
+  statReporter:
+    enable: true
+    chain: [prometheus]
+    plugin:
+      prometheus:
+        type: pull
+        reportVersion: 2
+        metricHost: 127.0.0.1
+        metricPort: "${METRICS_PORT}"
+        interval: ${METRICS_INTERVAL}
+EOF
+    elif [[ "${mode}" == "push" ]]; then
+        cat > "${CONFIG_FILE}" <<EOF
+global:
+  serverConnector:
+    addresses:
+      - "${POLARIS_SERVER}:${POLARIS_GRPC_PORT}"
+    token: "\${POLARIS_TOKEN}"
+  statReporter:
+    enable: true
+    chain: [prometheus]
+    plugin:
+      prometheus:
+        type: push
+        reportVersion: 2
+        address: "\${POLARIS_PUSHGATEWAY_ADDRESS}"
+        interval: ${METRICS_INTERVAL}
+EOF
+    else
+        die "unsupported runtime config mode: ${mode}"
+    fi
+    log_info "runtime config: ${CONFIG_FILE}"
+}
+
+start_caller() {
+    local caller_log="${RUN_DIR}/monitoring-caller.log"
+    local caller_pid
+    start_process caller "${caller_log}" \
+        "${CALLER_BIN}" \
+        -config "${CONFIG_FILE}" \
+        -namespace "${NAMESPACE}" \
+        -agent-service "${AGENT_SERVICE}" \
+        -mcp-service "${MCP_SERVICE}" \
+        -timeout "${CALL_TIMEOUT}"
+    caller_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
+    wait_for_log caller "${caller_pid}" "${caller_log}" "Calls completed" ||
+        die "monitoring caller failed before completing calls"
+}
+
+metric_value() {
+    local file="$1"
+    local metric="$2"
+    local service="$3"
+    local instance_type="$4"
+    local method="$5"
+    local tool="$6"
+    local result="$7"
+    local code="$8"
+    local require_type="${9:-false}"
+    awk \
+        -v metric="${metric}" \
+        -v service="${service}" \
+        -v instance_type="${instance_type}" \
+        -v method="${method}" \
+        -v tool="${tool}" \
+        -v result="${result}" \
+        -v code="${code}" \
+        -v require_type="${require_type}" '
+        index($0, metric "{") == 1 &&
+        index($1, "callee_service=\"" service "\"") > 0 &&
+        index($1, "callee_method=\"" method "\"") > 0 &&
+        index($1, "callee_tool=\"" tool "\"") > 0 &&
+        index($1, "callee_result=\"" result "\"") > 0 &&
+        index($1, "callee_result_code=\"" code "\"") > 0 &&
+        index($1, "callee_instance=\"") > 0 &&
+        index($1, "callee_instance=\"\"") == 0 &&
+        (require_type != "true" ||
+            index($1, "callee_instance_type=\"" instance_type "\"") > 0) {
+            count++
+            value=$NF
+        }
+        END {
+            if (count != 1) {
+                exit 1
+            }
+            print value
+        }
+    ' "${file}"
+}
+
+assert_metric_exact() {
+    local file="$1"
+    local metric="$2"
+    local service="$3"
+    local instance_type="$4"
+    local method="$5"
+    local tool="$6"
+    local result="$7"
+    local code="$8"
+    local require_type="$9"
+    local expected="${10}"
+    local value
+    value="$(metric_value "${file}" "${metric}" "${service}" "${instance_type}" \
+        "${method}" "${tool}" "${result}" "${code}" "${require_type}")" || {
+        log_err "missing or duplicate ${metric} series for ${service}/${method}/${tool}"
+        return 1
+    }
+    awk -v got="${value}" -v want="${expected}" \
+        'BEGIN { exit !((got + 0) == (want + 0)) }' || {
+        log_err "${metric} for ${service}/${method}/${tool}: got ${value}, want ${expected}"
+        return 1
+    }
+}
+
+assert_metric_positive() {
+    local file="$1"
+    local metric="$2"
+    local service="$3"
+    local instance_type="$4"
+    local method="$5"
+    local tool="$6"
+    local result="$7"
+    local code="$8"
+    local require_type="$9"
+    local value
+    value="$(metric_value "${file}" "${metric}" "${service}" "${instance_type}" \
+        "${method}" "${tool}" "${result}" "${code}" "${require_type}")" || {
+        log_err "missing or duplicate ${metric} series for ${service}/${method}/${tool}"
+        return 1
+    }
+    awk -v got="${value}" 'BEGIN { exit !((got + 0) > 0) }' || {
+        log_err "${metric} for ${service}/${method}/${tool}: got ${value}, want > 0"
+        return 1
+    }
+}
+
+verify_series() {
+    local file="$1"
+    local service="$2"
+    local instance_type="$3"
+    local method="$4"
+    local tool="$5"
+    local require_type="$6"
+    assert_metric_exact "${file}" upstream_rq_total "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" 1 || return 1
+    assert_metric_exact "${file}" upstream_rq_success "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" 1 || return 1
+    assert_metric_exact "${file}" upstream_rq_4xx "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" 0 || return 1
+    assert_metric_exact "${file}" upstream_rq_5xx "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" 0 || return 1
+    assert_metric_positive "${file}" upstream_rq_timeout "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" || return 1
+    assert_metric_positive "${file}" upstream_rq_max_timeout "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" || return 1
+    assert_metric_positive "${file}" upstream_rq_min_timeout "${service}" \
+        "${instance_type}" "${method}" "${tool}" success 0 "${require_type}" || return 1
+}
+
+verify_pull_metrics() {
+    local file="$1"
+    local total_lines all_lines
+    total_lines="$(grep -c '^upstream_rq_total{' "${file}" || true)"
+    all_lines="$(grep -c '^upstream_rq_' "${file}" || true)"
+    [[ "${total_lines}" == "4" ]] || {
+        log_err "pull metrics contain ${total_lines} call series, want 4"
+        return 1
+    }
+    [[ "${all_lines}" == "28" ]] || {
+        log_err "pull metrics contain ${all_lines} call samples, want 28"
+        return 1
+    }
+    verify_series "${file}" "${AGENT_SERVICE}" agent SendMessage "" true || return 1
+    verify_series "${file}" "${AGENT_SERVICE}" agent SendStreamingMessage "" true || return 1
+    verify_series "${file}" "${MCP_SERVICE}" mcp tools/call get_weather true || return 1
+    verify_series "${file}" "${MCP_SERVICE}" mcp tools/call add true || return 1
+}
+
+verify_push_metrics() {
+    local file="$1"
+    local instance_type="$2"
+    local expected_series="$3"
+    local total_lines all_lines
+    total_lines="$(grep -c '^upstream_rq_total{' "${file}" || true)"
+    all_lines="$(grep -c '^upstream_rq_' "${file}" || true)"
+    [[ "${total_lines}" == "${expected_series}" ]] || {
+        log_err "${instance_type} push group contains ${total_lines} call series, want ${expected_series}"
+        return 1
+    }
+    [[ "${all_lines}" == "$((expected_series * 7))" ]] || {
+        log_err "${instance_type} push group contains ${all_lines} call samples, want $((expected_series * 7))"
+        return 1
+    }
+    if [[ "${instance_type}" == "agent" ]]; then
+        verify_series "${file}" "${AGENT_SERVICE}" agent SendMessage "" false || return 1
+        verify_series "${file}" "${AGENT_SERVICE}" agent SendStreamingMessage "" false || return 1
+    else
+        verify_series "${file}" "${MCP_SERVICE}" mcp tools/call get_weather false || return 1
+        verify_series "${file}" "${MCP_SERVICE}" mcp tools/call add false || return 1
+    fi
+}
+
+pull_metrics_url() {
+    printf 'http://127.0.0.1:%s/metrics\n' "${METRICS_PORT}"
+}
+
+poll_pull_metrics() {
+    local timeout_seconds deadline status file last_error
+    timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
+    deadline=$((SECONDS + timeout_seconds))
+    file="${RUN_DIR}/pull.metrics"
+    last_error="${RUN_DIR}/pull.verify.log"
+    : > "${last_error}"
+    while ((SECONDS < deadline)); do
+        status="$(curl -sS --max-time 5 -o "${file}" -w '%{http_code}' \
+            "$(pull_metrics_url)" 2>/dev/null || true)"
+        if [[ "${status}" == "200" ]]; then
+            if verify_pull_metrics "${file}" > "${last_error}" 2>&1; then
+                log_ok "pull metrics verified: $(pull_metrics_url)"
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    log_err "timed out verifying pull metrics"
+    cat "${last_error}" >&2 || true
+    tail -n 80 "${file}" >&2 || true
+    return 1
+}
+
+push_group_path() {
+    printf '/metrics/job/polaris-client/callee_instance_type/%s\n' "$1"
+}
+
+push_request() {
+    local method="$1"
+    local path="$2"
+    local output="$3"
+    local args=(-sS --max-time 10 -X "${method}" -o "${output}" -w '%{http_code}')
+    if [[ -n "${PUSHGATEWAY_TOKEN}" ]]; then
+        args+=(-H "Authorization: Bearer ${PUSHGATEWAY_TOKEN}")
+    fi
+    curl "${args[@]}" "${PUSHGATEWAY_ADDRESS}${path}" 2>/dev/null || true
+}
+
+delete_push_group() {
+    local instance_type="$1"
+    local output="${RUN_DIR}/push-delete-${instance_type}.body"
+    local status
+    status="$(push_request DELETE "$(push_group_path "${instance_type}")" "${output}")"
+    case "${status}" in
+        200|202|204|404)
+            log_ok "Pushgateway ${instance_type} group reset (HTTP ${status})"
+            return 0
+            ;;
+        *)
+            log_err "failed to reset Pushgateway ${instance_type} group: HTTP ${status}"
+            return 1
+            ;;
+    esac
+}
+
+reset_push_groups() {
+    [[ -n "${PUSHGATEWAY_ADDRESS}" ]] ||
+        die "--pushgateway-address or POLARIS_PUSHGATEWAY_ADDRESS is required"
+    PUSHGATEWAY_ADDRESS="${PUSHGATEWAY_ADDRESS%/}"
+    export POLARIS_PUSHGATEWAY_ADDRESS="${PUSHGATEWAY_ADDRESS}"
+    delete_push_group agent || die "failed to reset Agent Pushgateway group"
+    delete_push_group mcp || die "failed to reset MCP Pushgateway group"
+    PUSH_READY=true
+}
+
+poll_push_metrics() {
+    local timeout_seconds deadline status agent_file mcp_file
+    local agent_status mcp_status agent_error mcp_error
+    timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
+    deadline=$((SECONDS + timeout_seconds))
+    agent_file="${RUN_DIR}/push-agent.metrics"
+    mcp_file="${RUN_DIR}/push-mcp.metrics"
+    agent_error="${RUN_DIR}/push-agent.verify.log"
+    mcp_error="${RUN_DIR}/push-mcp.verify.log"
+    : > "${agent_error}"
+    : > "${mcp_error}"
+    while ((SECONDS < deadline)); do
+        agent_status="$(push_request GET "$(push_group_path agent)" "${agent_file}")"
+        mcp_status="$(push_request GET "$(push_group_path mcp)" "${mcp_file}")"
+        if [[ "${agent_status}" == "200" && "${mcp_status}" == "200" ]]; then
+            if verify_push_metrics "${agent_file}" agent 2 > "${agent_error}" 2>&1 &&
+                verify_push_metrics "${mcp_file}" mcp 2 > "${mcp_error}" 2>&1; then
+                log_ok "Pushgateway Agent and MCP v2 groups verified"
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    log_err "timed out verifying Pushgateway groups"
+    log_err "Agent group HTTP status: ${agent_status:-unknown}"
+    cat "${agent_error}" >&2 || true
+    log_err "MCP group HTTP status: ${mcp_status:-unknown}"
+    cat "${mcp_error}" >&2 || true
+    return 1
+}
+
+stop_recorded_process() {
+    local pid="$1"
+    local role="$2"
+    local expected_start="$3"
+    local expected_command="$4"
+    local actual_start actual_command attempt
+    if ! kill -0 "${pid}" 2>/dev/null; then
+        log_info "${role} process already stopped: pid=${pid}"
+        return 0
+    fi
+    actual_start="$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)"
+    actual_command="$(ps -p "${pid}" -o command= 2>/dev/null | xargs || true)"
+    if [[ "${actual_start}" != "${expected_start}" ||
+        "${actual_command}" != "${expected_command}" ]]; then
+        log_warn "stale ${role} process record ignored: pid=${pid}"
+        return 0
+    fi
+    kill -TERM "${pid}" 2>/dev/null || {
+        log_warn "cannot stop ${role} process: pid=${pid}"
+        return 1
+    }
+    for attempt in $(seq 1 40); do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+            log_info "stopped ${role}: pid=${pid}"
+            return 0
+        fi
+        sleep 0.25
+    done
+    log_warn "${role} did not stop after SIGTERM; sending SIGKILL: pid=${pid}"
+    kill -KILL "${pid}" 2>/dev/null || true
+    for attempt in $(seq 1 20); do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+            log_info "stopped ${role}: pid=${pid}"
+            return 0
+        fi
+        sleep 0.25
+    done
+    log_err "${role} remains alive after SIGKILL: pid=${pid}"
+    return 1
+}
+
+stop_all_processes() {
+    local index failed=false
+    for ((index = ${#PROCESS_PIDS[@]} - 1; index >= 0; index--)); do
+        if ! stop_recorded_process \
+            "${PROCESS_PIDS[index]}" \
+            "${PROCESS_ROLES[index]}" \
+            "${PROCESS_STARTS[index]}" \
+            "${PROCESS_COMMANDS[index]}"; then
+            failed=true
+        fi
+    done
+    [[ "${failed}" == "false" ]]
+}
+
+cleanup_remote_resources() {
+    cleanup_init monitoring
+    CLEANUP_NAMESPACE="${NAMESPACE}"
+    CLEANUP_SERVER="${POLARIS_SERVER}"
+    CLEANUP_HTTP_PORT="${POLARIS_HTTP_PORT}"
+    CLEANUP_TOKEN="${POLARIS_CONSOLE_TOKEN}"
+    CLEANUP_SERVICE_OWNER="${MONITORING_OWNER}"
+    CLEANUP_DRY_RUN="${REMOTE_CLEANUP_DRY_RUN}"
+    CLEANUP_FORCE=true
+    CLEANUP_DELETE=true
+    cleanup_add_service "${AGENT_SERVICE}"
+    cleanup_add_service "${MCP_SERVICE}" true
+    cleanup_run
+}
+
+archive_run() {
+    local archive parent
+    [[ -n "${RUN_DIR}" && -d "${RUN_DIR}" ]] || return 0
+    parent="$(dirname "${RUN_DIR}")"
+    if command -v zip >/dev/null 2>&1; then
+        archive="${RUN_DIR}.zip"
+        rm -f "${archive}"
+        (cd "${parent}" && COPYFILE_DISABLE=1 zip -rq "${archive}" "$(basename "${RUN_DIR}")")
+    else
+        archive="${RUN_DIR}.tar.gz"
+        rm -f "${archive}"
+        tar -czf "${archive}" -C "${parent}" "$(basename "${RUN_DIR}")"
+    fi
+    log_info "run archive: ${archive}"
+}
+
+on_exit() {
+    local rc=$?
+    local cleanup_failed=false
+    trap - EXIT
+    set +e
+    if [[ "${CLEANUP_DONE}" == "true" ]]; then
+        exit "${rc}"
+    fi
+    CLEANUP_DONE=true
+
+    if ! stop_all_processes; then
+        cleanup_failed=true
+    fi
+    if [[ "${REMOTE_READY}" == "true" && "${KEEP_REMOTE}" != "true" ]]; then
+        if ! cleanup_remote_resources; then
+            cleanup_failed=true
+        fi
+    elif [[ "${REMOTE_READY}" == "true" ]]; then
+        log_warn "remote services retained: ${NAMESPACE}/${AGENT_SERVICE}, ${NAMESPACE}/${MCP_SERVICE}"
+    fi
+    if [[ "${PUSH_READY}" == "true" && "${KEEP_PUSHGATEWAY}" != "true" ]]; then
+        if ! delete_push_group agent || ! delete_push_group mcp; then
+            cleanup_failed=true
+        fi
+    elif [[ "${PUSH_READY}" == "true" ]]; then
+        log_warn "Pushgateway groups retained"
+    fi
+
+    archive_run || cleanup_failed=true
+    if [[ "${rc}" -eq 0 && "${cleanup_failed}" == "true" ]]; then
+        rc=1
+    fi
+    if [[ "${rc}" -eq 0 ]]; then
+        log_ok "monitoring verification passed"
+    else
+        log_err "monitoring verification failed (exit ${rc})"
+    fi
+    exit "${rc}"
+}
+
+common_usage() {
+    cat <<'EOF'
+Common options:
+  --polaris-server HOST       Polaris host or IP without a port
+  --polaris-grpc-port PORT    Discovery gRPC port (default 8091)
+  --polaris-http-port PORT    Console HTTP port (default 8090)
+  --namespace NAME            Polaris namespace
+  --run-id ID                 Run ID used in service names and logs
+  --agent-service NAME        Agent service name
+  --mcp-service NAME          MCP service name
+  --host IP                   Provider listen and advertise host
+  --timeout DURATION          Discovery and call timeout
+  --metrics-port PORT         Pull metrics port
+  --metrics-interval DURATION Metrics collection interval
+  --pushgateway-address URL   Pushgateway origin for push mode
+  --verify-timeout DURATION   Registration and metric verification timeout
+  --log-dir DIR               Log directory
+  --bin-dir DIR               Directory containing packaged binaries
+  --keep-remote               Do not delete the two remote services
+  --keep-pushgateway          Do not delete the two Pushgateway groups
+  --debug                     Enable provider debug logs
+
+Tokens are optional because Polaris authentication is disabled by default.
+When authentication is enabled, set POLARIS_TOKEN, POLARIS_SERVICE_TOKEN,
+POLARIS_CONSOLE_TOKEN, and optionally PUSHGATEWAY_TOKEN. Tokens are never
+accepted as command-line arguments or written to state files.
+EOF
+}

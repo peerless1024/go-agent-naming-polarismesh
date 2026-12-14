@@ -53,8 +53,9 @@ type ContextInstanceLister interface {
 	) (*model.InstancesResponse, error)
 }
 
-// CallResultReporter accepts completed calls for SDK aggregation. It must
-// return promptly, support concurrent calls, and not panic.
+// CallResultReporter accepts completed calls for SDK aggregation in the
+// background. It must return promptly, avoid panics, and support concurrent
+// calls if shared.
 type CallResultReporter interface {
 	UpdateServiceCallResult(*api.ServiceCallResult) error
 }

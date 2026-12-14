@@ -40,6 +40,7 @@ const (
 	namespace     = "monitoring-test"
 	agentService  = "monitored-agent"
 	mcpService    = "monitored-mcp"
+	microservice  = "monitored-microservice"
 	loopback      = "127.0.0.1"
 	mcpPath       = "/monitored/mcp"
 	sdkInterval   = 2 * time.Second
@@ -52,6 +53,7 @@ type endpoints struct {
 	discovery string
 	agent     string
 	mcp       string
+	micro     string
 }
 
 func startEndpoints(t *testing.T) endpoints {
@@ -60,6 +62,10 @@ func startEndpoints(t *testing.T) endpoints {
 	t.Cleanup(a2a.Close)
 	mcp := httptest.NewServer(http.HandlerFunc(serveMCP))
 	t.Cleanup(mcp.Close)
+	micro := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(micro.Close)
 
 	listener, err := net.Listen("tcp", net.JoinHostPort(loopback, "0"))
 	require.NoError(t, err)
@@ -88,12 +94,16 @@ func startEndpoints(t *testing.T) endpoints {
 	metadata, err = mcpCfg.BuildServerMetadata()
 	require.NoError(t, err)
 	seedInstance(registry, mcpService, mcpCfg.Port, metadata)
+	seedInstance(registry, microservice, endpointPort(t, micro.URL), nil)
 
 	grpcServer := grpc.NewServer()
 	polarispb.RegisterPolarisGRPCServer(grpcServer, registry)
 	go func() { _ = grpcServer.Serve(listener) }()
 	t.Cleanup(grpcServer.Stop)
-	return endpoints{discovery: listener.Addr().String(), agent: a2a.Listener.Addr().String(), mcp: mcp.Listener.Addr().String()}
+	return endpoints{
+		discovery: listener.Addr().String(), agent: a2a.Listener.Addr().String(),
+		mcp: mcp.Listener.Addr().String(), micro: micro.Listener.Addr().String(),
+	}
 }
 
 func endpointPort(t *testing.T, address string) int {
@@ -190,7 +200,7 @@ func serveMCP(w http.ResponseWriter, r *http.Request) {
 	case trpcmcp.MethodToolsCall:
 		status := request.Params.Arguments["status"]
 		delay := responseDelay
-		if request.Params.Name == "lookup" {
+		if request.Params.Name == "lookup" || status == "slow" {
 			delay = slowToolDelay
 		}
 		time.Sleep(delay)

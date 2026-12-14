@@ -231,13 +231,14 @@ type slowCallConnector struct {
 	*fakeConnector
 	started chan struct{}
 	release chan struct{}
+	once    sync.Once
 }
 
 func (c *slowCallConnector) CallTool(
 	ctx context.Context,
 	_ *trpcmcp.CallToolRequest,
 ) (*trpcmcp.CallToolResult, error) {
-	close(c.started)
+	c.once.Do(func() { close(c.started) })
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -255,7 +256,7 @@ func TestPoolCallToolTimeoutUnblocksClose(t *testing.T) {
 		started:       make(chan struct{}),
 		release:       make(chan struct{}),
 	}
-	reporter := &callResultReporter{}
+	reporter := &callResultReporter{calls: make(chan *api.ServiceCallResult, 1)}
 	pool, err := NewPool(PoolConfig{
 		Config:   config,
 		Consumer: &listerSequence{responses: []*model.InstancesResponse{testutil.InstancesResponse(mcpInstance())}},
@@ -280,8 +281,7 @@ func TestPoolCallToolTimeoutUnblocksClose(t *testing.T) {
 	select {
 	case err := <-callDone:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.NotNil(t, reporter.report)
-		require.Equal(t, model.RetTimeout, reporter.report.RetStatus)
+		require.Equal(t, model.RetTimeout, reporter.take(t).RetStatus)
 	case <-time.After(150 * time.Millisecond):
 		close(connector.release)
 		<-callDone
@@ -416,18 +416,34 @@ func (c *toolErrorConnector) CallTool(
 
 type callResultReporter struct {
 	api.ConsumerAPI
-	report *api.ServiceCallResult
+	calls   chan *api.ServiceCallResult
+	release <-chan struct{}
+	err     error
 }
 
 func (r *callResultReporter) UpdateServiceCallResult(report *api.ServiceCallResult) error {
-	r.report = report
-	return nil
+	r.calls <- report
+	if r.release != nil {
+		<-r.release
+	}
+	return r.err
+}
+
+func (r *callResultReporter) take(t *testing.T) *api.ServiceCallResult {
+	t.Helper()
+	select {
+	case call := <-r.calls:
+		return call
+	case <-time.After(time.Second):
+		t.Fatal("MCP call was not reported")
+		return nil
+	}
 }
 
 func TestPoolReportsMCPResultErrorAsFailure(t *testing.T) {
 	config := testConfig()
 	config.Host, config.Port = "", 0
-	reporter := &callResultReporter{}
+	reporter := &callResultReporter{calls: make(chan *api.ServiceCallResult, 1)}
 	pool, err := NewPool(PoolConfig{
 		Config:   config,
 		Reporter: reporter,
@@ -444,9 +460,9 @@ func TestPoolReportsMCPResultErrorAsFailure(t *testing.T) {
 	result, err := pool.CallTool(context.Background(), &trpcmcp.CallToolRequest{})
 	require.NoError(t, err)
 	require.True(t, result.IsError)
-	require.NotNil(t, reporter.report)
-	require.Equal(t, model.RetFail, reporter.report.RetStatus)
-	require.Equal(t, int32(-1), *reporter.report.RetCode)
+	report := reporter.take(t)
+	require.Equal(t, model.RetFail, report.RetStatus)
+	require.Equal(t, int32(-1), *report.RetCode)
 }
 
 func TestClientInitializationHonorsTimeoutWhileWaitingForHeaders(t *testing.T) {

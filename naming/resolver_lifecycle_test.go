@@ -149,12 +149,16 @@ func TestResolverStaleEmptyResponseCannotClearNewSuccess(t *testing.T) {
 }
 
 func clientOptionsFactory(transport http.RoundTripper) RemoteAgentOptionsFactory {
+	return clientOptionsFactoryWithTimeout(transport, time.Second)
+}
+
+func clientOptionsFactoryWithTimeout(transport http.RoundTripper, timeout time.Duration) RemoteAgentOptionsFactory {
 	return func(context.Context) ([]a2aagent.Option, error) {
 		return []a2aagent.Option{
 			a2aagent.WithCustomA2AConverter(testA2AMessageConverter{}),
 			a2aagent.WithA2AClientExtraOptions(
 				a2aclient.WithHTTPClient(&http.Client{Transport: transport}),
-				a2aclient.WithTimeout(time.Second),
+				a2aclient.WithTimeout(timeout),
 			),
 		}, nil
 	}

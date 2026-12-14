@@ -435,15 +435,25 @@ InterfaceDescriptor. Core request methods remain stored as server interfaces.
 - **Agent to MCP.** Set `PoolConfig.Reporter` to your `ConsumerAPI`. The pool
   reports once per `CallTool` after instance selection. `PoolConfig.OnCallCompletion`
   also exposes the tool name, registered endpoint path, completion time, and the
-  final tool POST's HTTP status. A custom HTTP handler that replaces the adapter
-  handler leaves the observed status at `0`.
-  Task submissions (`WithTasks`) are observed the same way: the adapter reads the
-  submission body without restoring `GetBody`, so submissions stay un-replayable,
-  and `tasks/get` polling never overwrites the tool POST status.
-  Task bodies larger than 1 MiB stay streamable and report HTTP status `0`.
-  Metric labels preserve valid Tool names, map empty, control-character, or
-  overlong names to `__invalid__`, and map names beyond 1024 distinct values per
-  pool to `__overflow__`; `ToolCallCompletion.ToolName` keeps the raw name.
+  last tool POST attempt's HTTP status. The adapter uses the MCP method from
+  the request context, so status capture works for large bodies, includes task
+  submissions (`WithTasks`), and excludes `tasks/get` polling and redirected GETs.
+  Task submissions remain non-replayable. The status is `0` if the attempt
+  receives no response or a custom handler or connector bypasses the HTTP
+  observer. Empty, control-character, invalid UTF-8, and overlong Tool names map
+  to `__invalid__`. New names beyond 1024 distinct values per pool map to
+  `__overflow__`. Valid names matching either reserved label after stripping any
+  leading backslashes get one extra backslash in the metric label.
+  `ToolCallCompletion.ToolName` keeps the raw name.
+
+Each resolver and pool submits completed calls to its Reporter from one
+background worker. The queue holds up to 256 pending reports and drops new
+reports when full. Reporter errors and drops produce rate-limited warnings.
+`PoolConfig.OnCallCompletion` still runs inline. Close the resolver and pool
+before destroying the SDK context. Each `Close` gives accepted reports up to one
+second to drain. Unsent reports are discarded when the deadline expires. An
+already running Reporter call can finish after `Close`. A2A calls that finish
+after the resolver stops accepting reports still deliver their business results.
 
 Enable `global.statReporter` in the Polaris SDK configuration for metric export.
 Set the Prometheus `reportVersion` to `2`. The SDK exports seven service-call
@@ -502,10 +512,11 @@ New -> Prepare -> Serve -> stop serving -> Runtime.Close
 
 ## Development
 
-This feature branch pins the `trpc-a2a-go/v2` observer and polaris-go v2 commits
-through remote `replace` directives in `go.mod`. Until upstream versions include
-both capabilities, applications consuming this branch must use the same replaces
-in their main `go.mod` or `go.work`.
+This feature branch pins three commits through remote `replace` directives in
+`go.mod` for the `trpc-a2a-go/v2` completion observer, the polaris-go v2
+metrics, and the `trpc-mcp-go` request method context. Applications consuming
+this branch must copy all three directives to their main `go.mod` or `go.work`
+until the corresponding upstream versions are available.
 
 The generic naming adapter is pinned to `trpc-naming-polarismesh v1.1.0`. There
 are no filesystem replacements.

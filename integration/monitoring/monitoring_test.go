@@ -12,6 +12,7 @@ package monitoring_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/polarismesh/polaris-go/api"
+	"github.com/polarismesh/polaris-go/pkg/model"
 	"github.com/polarismesh/polaris-go/pkg/plugin/common"
 	"github.com/polarismesh/polaris-go/pkg/plugin/metrics"
 	polarisprom "github.com/polarismesh/polaris-go/plugin/metrics/prometheus"
@@ -96,7 +98,7 @@ func TestPullCallMetrics(t *testing.T) {
 		ConsumerAPI: api.NewConsumerAPIByContext(sdk),
 		records:     make(map[labels][]callRecord),
 	}
-	remote, pool := discoverClients(t, ctx, consumer)
+	remote, pool, closeClients := discoverClients(t, ctx, consumer)
 	for i := 0; i < 2; i++ {
 		reply, err := invokeAgent(ctx, remote, false, "hello")
 		require.NoError(t, err)
@@ -123,7 +125,18 @@ func TestPullCallMetrics(t *testing.T) {
 	require.NotNil(t, result)
 	require.True(t, result.IsError)
 
-	expected := expectedSamples(t, endpoints, consumer)
+	closeClients()
+	pullExpectations := map[labels]sampleExpectation{
+		{namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "success", "0"}:          {2, http.StatusOK},
+		{namespace, agentService, endpoints.agent, "agent", "SendStreamingMessage", "", "success", "0"}: {1, http.StatusOK},
+		{namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "fail", "403"}:           {1, http.StatusForbidden},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "success", "0"}:           {1, http.StatusOK},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "lookup", "success", "0"}:           {1, http.StatusOK},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "fail", "403"}:            {1, http.StatusForbidden},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "fail", "503"}:            {1, http.StatusServiceUnavailable},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "lookup", "fail", "-1"}:             {1, http.StatusOK},
+	}
+	expected := expectedSamples(t, consumer.snapshot(), pullExpectations)
 	reporter, err := sdk.GetPlugins().GetPlugin(common.TypeStatReporter, polarisprom.PluginName)
 	require.NoError(t, err)
 	stats := reporter.(statreporter.StatReporter)
@@ -143,28 +156,32 @@ func TestPullCallMetrics(t *testing.T) {
 	}))
 }
 
-func expectedSamples(t *testing.T, ep endpoints, recorder *delayRecorder) map[sample]float64 {
-	t.Helper()
-	counts := map[labels]int{
-		{namespace, agentService, ep.agent, "agent", "SendMessage", "", "success", "0"}:          2,
-		{namespace, agentService, ep.agent, "agent", "SendStreamingMessage", "", "success", "0"}: 1,
-		{namespace, agentService, ep.agent, "agent", "SendMessage", "", "fail", "403"}:           1,
-		{namespace, mcpService, ep.mcp, "mcp", "tools/call", "search", "success", "0"}:           1,
-		{namespace, mcpService, ep.mcp, "mcp", "tools/call", "lookup", "success", "0"}:           1,
-		{namespace, mcpService, ep.mcp, "mcp", "tools/call", "search", "fail", "403"}:            1,
-		{namespace, mcpService, ep.mcp, "mcp", "tools/call", "search", "fail", "503"}:            1,
-		{namespace, mcpService, ep.mcp, "mcp", "tools/call", "lookup", "fail", "-1"}:             1,
+type sampleExpectation struct {
+	count, httpStatus int
+}
+
+func (r *delayRecorder) snapshot() map[labels][]callRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	records := make(map[labels][]callRecord, len(r.records))
+	for key, calls := range r.records {
+		records[key] = append([]callRecord(nil), calls...)
 	}
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	require.Len(t, recorder.records, len(counts), "discovery, initialization and tools/list must not report calls")
+	return records
+}
+
+func expectedSamples(
+	t *testing.T, records map[labels][]callRecord, expectations map[labels]sampleExpectation,
+) map[sample]float64 {
+	t.Helper()
+	require.Len(t, records, len(expectations), "discovery, initialization and tools/list must not report calls")
 	expected := make(map[sample]float64)
-	for key, count := range counts {
-		records := recorder.records[key]
-		require.Len(t, records, count, "%+v", key)
+	for key, want := range expectations {
+		require.Len(t, records[key], want.count, "%+v", key)
 		var sumNS, maximumNS, minimumNS int64
 		var status4xx, status5xx int
-		for i, record := range records {
+		for i, record := range records[key] {
+			require.Equal(t, want.httpStatus, record.httpStatus, "%+v", key)
 			require.GreaterOrEqual(t, record.delayNS, responseDelay.Nanoseconds(), "%+v", key)
 			require.False(t, record.completedAt.IsZero(), "%+v", key)
 			if i == 0 {
@@ -174,18 +191,18 @@ func expectedSamples(t *testing.T, ep endpoints, recorder *delayRecorder) map[sa
 				minimumNS = min(minimumNS, record.delayNS)
 			}
 			sumNS += record.delayNS
-			switch {
-			case record.httpStatus >= 400 && record.httpStatus <= 499:
-				status4xx++
-			case record.httpStatus >= 500 && record.httpStatus <= 599:
-				status5xx++
-			}
+		}
+		switch {
+		case want.httpStatus >= 400 && want.httpStatus <= 499:
+			status4xx = want.count
+		case want.httpStatus >= 500 && want.httpStatus <= 599:
+			status5xx = want.count
 		}
 		success := 0
 		if key.result == "success" {
-			success = count
+			success = want.count
 		}
-		expected[sample{"upstream_rq_total", key}] = float64(count)
+		expected[sample{"upstream_rq_total", key}] = float64(want.count)
 		expected[sample{"upstream_rq_success", key}] = float64(success)
 		expected[sample{"upstream_rq_4xx", key}] = float64(status4xx)
 		expected[sample{"upstream_rq_5xx", key}] = float64(status5xx)
@@ -261,7 +278,7 @@ func TestPushCallMetrics(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	endpoints := startEndpoints(t)
-	received := make(chan pushBatchRequest, 4)
+	received := make(chan pushBatchRequest, 16)
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
@@ -269,21 +286,18 @@ func TestPushCallMetrics(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		case http.MethodPut:
 			body, err := io.ReadAll(r.Body)
-			if err != nil || len(body) == 0 {
+			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if len(body) > 0 {
+				select {
+				case received <- pushBatchRequest{path: r.URL.Path, headers: r.Header.Clone(), body: body}:
+				default:
+					t.Error("Pushgateway test fixture ran out of capture space")
+				}
+			}
 			w.WriteHeader(http.StatusAccepted)
-			if err := http.NewResponseController(w).Flush(); err != nil {
-				return
-			}
-			if !strings.HasPrefix(r.URL.Path, "/metrics/job/polaris-client/callee_instance_type/") {
-				return
-			}
-			select {
-			case received <- pushBatchRequest{path: r.URL.Path, headers: r.Header.Clone(), body: body}:
-			default:
-			}
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -295,36 +309,57 @@ func TestPushCallMetrics(t *testing.T) {
 		ConsumerAPI: api.NewConsumerAPIByContext(sdk),
 		records:     make(map[labels][]callRecord),
 	}
-	remote, pool := discoverClients(t, ctx, consumer)
+	remote, pool, closeClients := discoverClients(t, ctx, consumer)
+	// Start both MCP calls away from the completion-minute boundary.
+	require.NoError(t, harness.Eventually(ctx, sdkInterval, 20*time.Millisecond, func() error {
+		if remaining := time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)); remaining < time.Second {
+			return fmt.Errorf("only %s left in the current completion minute", remaining)
+		}
+		return nil
+	}))
+	for _, status := range []string{"", "slow"} {
+		result, err := callTool(ctx, pool, "search", status)
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.False(t, result.IsError)
+	}
 	_, err := invokeAgent(ctx, remote, false, "hello")
 	require.NoError(t, err)
-	result, err := callTool(ctx, pool, "search", "")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.False(t, result.IsError)
+	invokeMicroservice(t, ctx, consumer)
+	closeClients()
+
+	sdkContextID := sdk.GetValueContext().GetClientId()
+	legacyPath := "/metrics/job/polaris-client/instance/" + sdkContextID
+	mcpKey := labels{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "success", "0"}
+	agentKey := labels{namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "success", "0"}
+	microKey := labels{namespace, microservice, endpoints.micro, "microservice", "ping", "", "success", "0"}
+	records := consumer.snapshot()
+	require.Len(t, records, 3)
+	require.Len(t, records[agentKey], 1)
+	require.Len(t, records[microKey], 1)
+	require.Equal(t, http.StatusNoContent, records[microKey][0].httpStatus)
+	require.Len(t, records[mcpKey], 2)
+	require.NotEqual(t, records[mcpKey][0].delayNS, records[mcpKey][1].delayNS)
 
 	batches := map[string]pushBatchRequest{}
-	for len(batches) < 2 {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for len(batches) < 3 {
 		select {
 		case batch := <-received:
 			batches[batch.path] = batch
-		case <-time.After(5 * time.Second):
-			t.Fatalf("v2 receiver accepted %d batches, want MCP and Agent", len(batches))
+		case <-timer.C:
+			t.Fatalf("Pushgateway accepted %d nonempty batches, want MCP, Agent, and microservice", len(batches))
 		}
 	}
 	require.Contains(t, batches, "/metrics/job/polaris-client/callee_instance_type/mcp")
 	require.Contains(t, batches, "/metrics/job/polaris-client/callee_instance_type/agent")
 	mcpBatch := batches["/metrics/job/polaris-client/callee_instance_type/mcp"]
 	agentBatch := batches["/metrics/job/polaris-client/callee_instance_type/agent"]
-	requireV2Batch(t, mcpBatch, sdk.GetValueContext().GetClientId(), mcpService, "search",
-		recordedCompletedMinute(t, consumer, labels{
-			namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "success", "0",
-		}))
-	requireV2Batch(t, agentBatch, sdk.GetValueContext().GetClientId(), agentService, "",
-		recordedCompletedMinute(t, consumer, labels{
-			namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "success", "0",
-		}))
-	t.Logf("Pushgateway receiver accepted v2 MCP and Agent batches")
+	requireV2Batch(t, mcpBatch, sdkContextID, mcpKey, records[mcpKey])
+	requireV2Batch(t, agentBatch, sdkContextID, agentKey, records[agentKey])
+	require.Contains(t, batches, legacyPath)
+	requireLegacyBatch(t, batches[legacyPath], microKey)
 }
 
 type pushBatchRequest struct {
@@ -333,22 +368,25 @@ type pushBatchRequest struct {
 	body    []byte
 }
 
-func recordedCompletedMinute(t *testing.T, recorder *delayRecorder, key labels) string {
+func requireV2Batch(t *testing.T, batch pushBatchRequest, sdkContextID string, key labels, calls []callRecord) {
 	t.Helper()
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	records := recorder.records[key]
-	require.Len(t, records, 1, "%+v", key)
-	require.False(t, records[0].completedAt.IsZero(), "%+v", key)
-	return strconv.FormatInt(records[0].completedAt.UTC().Truncate(time.Minute).Unix(), 10)
-}
-
-func requireV2Batch(t *testing.T, batch pushBatchRequest, sdkContextID, service, tool, completedMinute string) {
-	t.Helper()
+	require.NotEmpty(t, calls)
+	completedMinute := calls[0].completedAt.UTC().Truncate(time.Minute)
+	var sumNS, maxNS int64
+	minNS := calls[0].delayNS
+	for _, call := range calls {
+		require.False(t, call.completedAt.IsZero())
+		require.Equal(t, completedMinute, call.completedAt.UTC().Truncate(time.Minute))
+		require.Equal(t, http.StatusOK, call.httpStatus)
+		require.GreaterOrEqual(t, call.delayNS, responseDelay.Nanoseconds())
+		sumNS += call.delayNS
+		maxNS = max(maxNS, call.delayNS)
+		minNS = min(minNS, call.delayNS)
+	}
 	require.Equal(t, "2", batch.headers.Get("X-Polaris-Metrics-Version"))
 	require.Equal(t, sdkContextID, batch.headers.Get("X-Polaris-Metrics-SDK-Context-ID"))
 	require.NotEmpty(t, batch.headers.Get("X-Polaris-Metrics-Batch-ID"))
-	require.Equal(t, completedMinute, batch.headers.Get("X-Polaris-Metrics-Completed-Minute"))
+	require.Equal(t, strconv.FormatInt(completedMinute.Unix(), 10), batch.headers.Get("X-Polaris-Metrics-Completed-Minute"))
 	require.Equal(t, "text/plain; version=0.0.4; charset=utf-8", batch.headers.Get("Content-Type"))
 	require.Contains(t, string(batch.body), "# TYPE upstream_rq_total gauge")
 	require.NotContains(t, string(batch.body), "callee_instance_type=")
@@ -357,10 +395,14 @@ func requireV2Batch(t *testing.T, batch pushBatchRequest, sdkContextID, service,
 	var parser expfmt.TextParser
 	families, err := parser.TextToMetricFamilies(bytes.NewReader(batch.body))
 	require.NoError(t, err)
-	for _, name := range []string{
-		"upstream_rq_total", "upstream_rq_success", "upstream_rq_4xx", "upstream_rq_5xx",
-		"upstream_rq_timeout", "upstream_rq_max_timeout", "upstream_rq_min_timeout",
-	} {
+	count := float64(len(calls))
+	expected := map[string]float64{
+		"upstream_rq_total": count, "upstream_rq_success": count, "upstream_rq_4xx": 0, "upstream_rq_5xx": 0,
+		"upstream_rq_timeout": durationMillis(sumNS), "upstream_rq_max_timeout": durationMillis(maxNS),
+		"upstream_rq_min_timeout": durationMillis(minNS),
+	}
+	require.Len(t, families, len(expected))
+	for name, want := range expected {
 		family, ok := families[name]
 		require.True(t, ok, "%s missing from %s", name, batch.path)
 		require.Equal(t, dto.MetricType_GAUGE, family.GetType(), name)
@@ -370,25 +412,102 @@ func requireV2Batch(t *testing.T, batch pushBatchRequest, sdkContextID, service,
 		for _, label := range metric.GetLabel() {
 			values[label.GetName()] = label.GetValue()
 		}
-		require.Equal(t, service, values["callee_service"], name)
-		require.Equal(t, tool, values["callee_tool"], name)
+		require.Equal(t, key.service, values["callee_service"], name)
+		require.Equal(t, key.method, values["callee_method"], name)
+		require.Equal(t, key.instance, values["callee_instance"], name)
+		require.Equal(t, key.namespace, values["callee_namespace"], name)
+		require.Equal(t, key.result, values["callee_result"], name)
+		require.Equal(t, key.code, values["callee_result_code"], name)
+		require.Contains(t, values, "callee_tool", name)
+		require.Equal(t, key.tool, values["callee_tool"], name)
 		require.NotContains(t, values, "callee_instance_type", name)
 		require.NotContains(t, values, "metric_name", name)
 		require.NotNil(t, metric.GetGauge(), name)
+		require.Equal(t, want, metric.GetGauge().GetValue(), name)
 	}
-	require.Equal(t, float64(1), families["upstream_rq_total"].GetMetric()[0].GetGauge().GetValue())
-	require.Equal(t, float64(1), families["upstream_rq_success"].GetMetric()[0].GetGauge().GetValue())
-	require.Equal(t, float64(0), families["upstream_rq_4xx"].GetMetric()[0].GetGauge().GetValue())
-	require.Equal(t, float64(0), families["upstream_rq_5xx"].GetMetric()[0].GetGauge().GetValue())
 }
 
-func discoverClients(t *testing.T, ctx context.Context, consumer api.ConsumerAPI) (agent.Agent, *adaptermcp.Pool) {
+func requireLegacyBatch(t *testing.T, batch pushBatchRequest, key labels) {
+	t.Helper()
+	require.Empty(t, batch.headers.Get("X-Polaris-Metrics-Version"))
+	require.Empty(t, batch.headers.Get("X-Polaris-Metrics-SDK-Context-ID"))
+	require.Empty(t, batch.headers.Get("X-Polaris-Metrics-Batch-ID"))
+	require.Empty(t, batch.headers.Get("X-Polaris-Metrics-Completed-Minute"))
+	format := expfmt.ResponseFormat(batch.headers)
+	require.Equal(t, expfmt.FmtProtoDelim, format)
+	decoder := expfmt.NewDecoder(bytes.NewReader(batch.body), format)
+	found := false
+	for {
+		var family dto.MetricFamily
+		err := decoder.Decode(&family)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		name := family.GetName()
+		require.NotContains(t, []string{"upstream_rq_4xx", "upstream_rq_5xx", "upstream_rq_min_timeout"}, name)
+		if !strings.HasPrefix(name, "upstream_rq_") {
+			continue
+		}
+		require.Equal(t, dto.MetricType_GAUGE, family.GetType(), name)
+		require.Len(t, family.GetMetric(), 1, name)
+		metric := family.GetMetric()[0]
+		values := map[string]string{}
+		for _, label := range metric.GetLabel() {
+			values[label.GetName()] = label.GetValue()
+		}
+		require.Equal(t, key.service, values["callee_service"], name)
+		require.Equal(t, key.method, values["callee_method"], name)
+		require.Equal(t, key.instance, values["callee_instance"], name)
+		require.Equal(t, key.instanceType, values["callee_instance_type"], name)
+		require.Contains(t, values, "callee_tool", name)
+		require.Empty(t, values["callee_tool"], name)
+		if name == "upstream_rq_total" {
+			found = true
+			require.Equal(t, float64(1), metric.GetGauge().GetValue())
+		}
+	}
+	require.True(t, found, "legacy push must contain the microservice call total")
+}
+
+func invokeMicroservice(t *testing.T, ctx context.Context, consumer api.ConsumerAPI) {
+	t.Helper()
+	instances, err := consumer.GetInstances(&api.GetInstancesRequest{
+		GetInstancesRequest: model.GetInstancesRequest{
+			Namespace: namespace, Service: microservice, SkipRouteFilter: true,
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, instances.GetInstances(), 1)
+	instance := instances.GetInstances()[0]
+	address := fmt.Sprintf("http://%s:%d/ping", instance.GetHost(), instance.GetPort())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	require.NoError(t, err)
+	client := &http.Client{Timeout: callTimeout}
+	defer client.CloseIdleConnections()
+	start := time.Now()
+	resp, err := client.Do(req)
+	delay := time.Since(start)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	retCode := int32(0)
+	require.NoError(t, consumer.UpdateServiceCallResult(&api.ServiceCallResult{
+		ServiceCallResult: model.ServiceCallResult{
+			CalledInstance: instance, InstanceType: model.InstanceTypeMicroservice,
+			Method: "ping", RetStatus: model.RetSuccess, RetCode: &retCode,
+			HTTPStatus: resp.StatusCode, Timestamp: start, CompletedAt: start.Add(delay), Delay: &delay,
+		},
+	}))
+}
+
+func discoverClients(t *testing.T, ctx context.Context, consumer api.ConsumerAPI) (agent.Agent, *adaptermcp.Pool, func()) {
 	t.Helper()
 	resolver := adapternaming.NewResolver(adapternaming.ResolverOptions{
 		Namespace: namespace, Service: agentService, Timeout: callTimeout, Lister: consumer,
 		ProtocolBinding: protocol.ProtocolBindingHTTPJSON,
 	})
-	t.Cleanup(func() { _ = resolver.Close() })
+	t.Cleanup(func() { require.NoError(t, resolver.Close()) })
 	remote, err := resolver.NewRemoteAgent(ctx, "monitoring-caller", harness.ClientFactory(callTimeout, false))
 	require.NoError(t, err)
 
@@ -400,11 +519,14 @@ func discoverClients(t *testing.T, ctx context.Context, consumer api.ConsumerAPI
 		Config: cfg, Consumer: consumer, Reporter: consumer, ClientFactory: connectAndListTools,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = pool.Close() })
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
 	instances, err := pool.Refresh(ctx)
 	require.NoError(t, err)
 	require.Len(t, instances.Added, 1)
-	return remote, pool
+	return remote, pool, func() {
+		require.NoError(t, pool.Close())
+		require.NoError(t, resolver.Close())
+	}
 }
 
 func invokeAgent(ctx context.Context, remote agent.Agent, streaming bool, message string) (string, error) {

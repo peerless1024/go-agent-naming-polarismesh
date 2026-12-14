@@ -10,12 +10,7 @@
 package mcp
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -30,17 +25,11 @@ import (
 )
 
 const (
-	maxToolCallInspectBytes = 1 << 20
-	maxToolLabelLength      = 256
-	maxDistinctToolLabels   = 1024
-	invalidToolLabel        = "__invalid__"
-	overflowToolLabel       = "__overflow__"
+	maxToolLabelLength    = 256
+	maxDistinctToolLabels = 1024
+	invalidToolLabel      = "__invalid__"
+	overflowToolLabel     = "__overflow__"
 )
-
-type toolCallRequestBody struct {
-	io.Reader
-	io.Closer
-}
 
 // ToolCallCompletion describes one logical tool call against a Polaris instance.
 type ToolCallCompletion struct {
@@ -79,75 +68,49 @@ func (o *toolCallHTTPObservation) result() (int, error) {
 	return o.status, o.err
 }
 
-// toolCallPOST reports whether the request carries the tools/call submission of
-// the observed logical call. The SDK clears GetBody for task submissions to
-// prevent replay, so their body is buffered and restored without restoring
-// GetBody. Bodies larger than maxToolCallInspectBytes stay streamable and are
-// not observed. Only tools/call is observed, so tool listing and task polling
-// cannot overwrite the tool response.
-func toolCallPOST(request *http.Request) (bool, error) {
-	if request.Method != http.MethodPost {
-		return false, nil
-	}
-	if request.GetBody != nil {
-		// Read a copy so auxiliary MCP POSTs cannot overwrite the tool response.
-		body, err := request.GetBody()
-		if err != nil {
-			return false, nil
-		}
-		defer func() { _ = body.Close() }()
-		prefix, err := io.ReadAll(io.LimitReader(body, maxToolCallInspectBytes+1))
-		if err != nil || len(prefix) > maxToolCallInspectBytes {
-			return false, nil
-		}
-		return isToolCallBody(bytes.NewReader(prefix)), nil
-	}
-	if request.Body == nil {
-		return false, nil
-	}
-	original := request.Body
-	body, err := io.ReadAll(io.LimitReader(original, maxToolCallInspectBytes+1))
-	if err != nil {
-		_ = original.Close()
-		return false, fmt.Errorf("read MCP request body: %w", err)
-	}
-	if len(body) > maxToolCallInspectBytes {
-		// Preserve the unread stream without restoring GetBody or buffering it.
-		request.Body = toolCallRequestBody{
-			Reader: io.MultiReader(bytes.NewReader(body), original),
-			Closer: original,
-		}
-		return false, nil
-	}
-	_ = original.Close()
-	request.Body = io.NopCloser(bytes.NewReader(body))
-	return isToolCallBody(bytes.NewReader(body)), nil
+// toolCallObservingTransport records the status of each actual tool POST, even
+// when the HTTP client follows the response with a GET.
+type toolCallObservingTransport struct {
+	next http.RoundTripper
 }
 
-func isToolCallBody(body io.Reader) bool {
-	var envelope struct {
-		Method string `json:"method"`
+func (t toolCallObservingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.next.RoundTrip(request)
+	ctx := request.Context()
+	if request.Method == http.MethodPost && trpcmcp.RPCMethodFromContext(ctx) == trpcmcp.MethodToolsCall {
+		if observation, _ := ctx.Value(toolCallObservationKey{}).(*toolCallHTTPObservation); observation != nil {
+			observation.record(response, err)
+		}
 	}
-	return json.NewDecoder(body).Decode(&envelope) == nil && envelope.Method == trpcmcp.MethodToolsCall
+	return response, err
 }
 
-func toolCallStatus(result *trpcmcp.CallToolResult, callErr, transportErr error, httpStatus int) model.RetStatus {
+func (t toolCallObservingTransport) CloseIdleConnections() {
+	if transport, ok := t.next.(interface{ CloseIdleConnections() }); ok {
+		transport.CloseIdleConnections()
+	}
+}
+
+func toolCallStatus(result *trpcmcp.CallToolResult, callErr, transportErr error) model.RetStatus {
 	if callErr != nil || transportErr != nil {
-		// The pinned transport does not wrap the original HTTP handler error.
 		return adaptermetrics.CallErrorStatus(errors.Join(callErr, transportErr))
 	}
-	if result == nil || result.IsError || httpStatus >= 300 {
+	if result == nil || result.IsError {
 		return model.RetFail
 	}
 	return model.RetSuccess
 }
 
-// toolLabel bounds caller-controlled Tool label cardinality while preserving
-// valid names exactly. Invalid and overflow names use stable aggregate labels.
+// toolLabel bounds caller-controlled Tool label cardinality and escapes valid
+// names that could collide with an aggregate label.
 func (p *Pool) toolLabel(name string) string {
 	if name == "" || len(name) > maxToolLabelLength || !utf8.ValidString(name) ||
 		strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return invalidToolLabel
+	}
+	switch strings.TrimLeft(name, "\\") {
+	case invalidToolLabel, overflowToolLabel:
+		name = "\\" + name
 	}
 	p.toolLabelMu.Lock()
 	defer p.toolLabelMu.Unlock()
@@ -164,22 +127,20 @@ func (p *Pool) toolLabel(name string) string {
 	return name
 }
 
-func (p *Pool) reportToolCall(ctx context.Context, call ToolCallCompletion) {
-	if reporter := p.config.Reporter; reporter != nil {
-		_ = reporter.UpdateServiceCallResult(&api.ServiceCallResult{ServiceCallResult: model.ServiceCallResult{
-			CalledInstance: call.Instance,
-			Method:         trpcmcp.MethodToolsCall,
-			ToolName:       p.toolLabel(call.ToolName),
-			HTTPStatus:     call.HTTPStatus,
-			CompletedAt:    call.CompletedAt,
-			RetStatus:      call.RetStatus,
-			RetCode:        adaptermetrics.CallRetCode(call.RetStatus, call.HTTPStatus),
-			Delay:          &call.Duration,
-			Timestamp:      call.CompletedAt.Add(-call.Duration),
-			InstanceType:   model.InstanceTypeMCP,
-		}})
+func (p *Pool) reportToolCall(call ToolCallCompletion) {
+	if p.reporter == nil {
+		return
 	}
-	if onCompletion := p.config.OnCallCompletion; onCompletion != nil {
-		onCompletion(ctx, call)
-	}
+	p.reporter.Submit(&api.ServiceCallResult{ServiceCallResult: model.ServiceCallResult{
+		CalledInstance: call.Instance,
+		Method:         trpcmcp.MethodToolsCall,
+		ToolName:       p.toolLabel(call.ToolName),
+		HTTPStatus:     call.HTTPStatus,
+		CompletedAt:    call.CompletedAt,
+		RetStatus:      call.RetStatus,
+		RetCode:        adaptermetrics.CallRetCode(call.RetStatus, call.HTTPStatus),
+		Delay:          &call.Duration,
+		Timestamp:      call.CompletedAt.Add(-call.Duration),
+		InstanceType:   model.InstanceTypeMCP,
+	}}, false)
 }

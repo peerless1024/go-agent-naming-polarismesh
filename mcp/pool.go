@@ -23,6 +23,7 @@ import (
 
 	"github.com/polarismesh/polaris-go/api"
 	"github.com/polarismesh/polaris-go/pkg/model"
+	adaptermetrics "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/metrics"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 )
 
@@ -34,7 +35,9 @@ type InstanceLister interface {
 // PoolConfig configures a Polaris MCP client pool.
 type PoolConfig struct {
 	Config
-	Consumer        InstanceLister
+	Consumer InstanceLister
+	// Reporter accepts call statistics in the background. It must return
+	// promptly, avoid panics, and support concurrent calls if shared.
 	Reporter        api.ConsumerAPI
 	RefreshInterval time.Duration
 	// OnCallCompletion receives the tool, endpoint, and final HTTP status for
@@ -55,6 +58,7 @@ type InstanceEvent struct {
 }
 
 type pooledClient struct {
+	// instance is refreshed under Pool.mu. The connection fields are immutable.
 	instance        model.Instance
 	endpoint        string
 	path            string
@@ -87,7 +91,8 @@ type retiredClient struct {
 // Pool maintains one MCP client per healthy instance and selects clients with
 // round-robin.
 type Pool struct {
-	config PoolConfig
+	config   PoolConfig
+	reporter *adaptermetrics.CallReporter
 
 	refreshMu sync.Mutex
 	mu        sync.RWMutex
@@ -114,11 +119,15 @@ func NewPool(config PoolConfig) (*Pool, error) {
 	if config.RefreshInterval < 0 {
 		return nil, errors.New("MCP refresh interval must not be negative")
 	}
-	return &Pool{
+	pool := &Pool{
 		config:     config,
 		clients:    make(map[string]*pooledClient),
 		toolLabels: make(map[string]struct{}),
-	}, nil
+	}
+	if config.Reporter != nil {
+		pool.reporter = adaptermetrics.NewCallReporter(config.Reporter.UpdateServiceCallResult, model.InstanceTypeMCP)
+	}
+	return pool, nil
 }
 
 // Refresh reconciles healthy instances and returns add/remove/replace deltas.
@@ -196,16 +205,18 @@ func (p *Pool) Refresh(ctx context.Context) (InstanceEvent, error) {
 			event.Removed = append(event.Removed, id)
 			continue
 		}
-		if !target.sameTarget(entry) {
-			delete(p.clients, id)
-			retired = append(retired, retiredClient{id: id, client: entry})
-			if replacement := replacements[id]; replacement != nil {
-				p.clients[id] = replacement
-				delete(replacements, id)
-				event.Replaced = append(event.Replaced, id)
-			} else {
-				event.Removed = append(event.Removed, id)
-			}
+		if target.sameTarget(entry) {
+			entry.instance = target.instance
+			continue
+		}
+		delete(p.clients, id)
+		retired = append(retired, retiredClient{id: id, client: entry})
+		if replacement := replacements[id]; replacement != nil {
+			p.clients[id] = replacement
+			delete(replacements, id)
+			event.Replaced = append(event.Replaced, id)
+		} else {
+			event.Removed = append(event.Removed, id)
 		}
 	}
 	for id, entry := range replacements {
@@ -241,34 +252,43 @@ func (p *Pool) CallTool(
 		p.mu.RUnlock()
 		return nil, err
 	}
+	instance := entry.instance
 	p.mu.RUnlock()
 	callCtx, cancel := context.WithTimeout(ctx, p.config.Timeout)
 	defer cancel()
 	var observation *toolCallHTTPObservation
-	if p.config.Reporter != nil || p.config.OnCallCompletion != nil {
+	onCompletion := p.config.OnCallCompletion
+	if p.reporter != nil || onCompletion != nil {
 		observation = &toolCallHTTPObservation{}
 		callCtx = context.WithValue(callCtx, toolCallObservationKey{}, observation)
 	}
+	toolName := request.Params.Name
 	start := time.Now()
 	result, callErr := entry.client.CallTool(callCtx, request)
 	completedAt := time.Now()
-	entry.release()
+	var call ToolCallCompletion
 	if observation != nil {
 		httpStatus, transportErr := observation.result()
-		p.reportToolCall(ctx, ToolCallCompletion{
-			Instance:     entry.instance,
+		call = ToolCallCompletion{
+			Instance:     instance,
 			EndpointPath: entry.path,
-			ToolName:     request.Params.Name,
+			ToolName:     toolName,
 			HTTPStatus:   httpStatus,
 			CompletedAt:  completedAt,
 			Duration:     completedAt.Sub(start),
-			RetStatus:    toolCallStatus(result, callErr, transportErr, httpStatus),
-		})
+			RetStatus:    toolCallStatus(result, callErr, transportErr),
+		}
+		p.reportToolCall(call)
+	}
+	entry.release()
+	if onCompletion != nil {
+		onCompletion(ctx, call)
 	}
 	return result, callErr
 }
 
-// Close closes every pooled MCP client.
+// Close closes every pooled MCP client and gives queued call reports up to one
+// second to drain.
 func (p *Pool) Close() error {
 	if p == nil {
 		return nil
@@ -287,7 +307,11 @@ func (p *Pool) Close() error {
 	p.order = nil
 	p.mu.Unlock()
 
-	return p.retireClients(clients)
+	err := p.retireClients(clients)
+	if p.reporter != nil {
+		p.reporter.Close()
+	}
+	return err
 }
 
 func (p *Pool) nextLocked() (*pooledClient, error) {

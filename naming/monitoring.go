@@ -17,9 +17,9 @@ import (
 	adaptermetrics "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/metrics"
 )
 
-func reportA2ACall(reporter CallResultReporter, instance model.Instance, call a2aclient.CallCompletion) {
+func reportA2ACall(reporter *adaptermetrics.CallReporter, instance model.Instance, call a2aclient.CallCompletion) {
 	status := a2aCallStatus(call)
-	_ = reporter.UpdateServiceCallResult(&api.ServiceCallResult{ServiceCallResult: model.ServiceCallResult{
+	reporter.Submit(&api.ServiceCallResult{ServiceCallResult: model.ServiceCallResult{
 		CalledInstance: instance,
 		InstanceType:   model.InstanceTypeA2A,
 		Method:         call.Operation,
@@ -29,7 +29,7 @@ func reportA2ACall(reporter CallResultReporter, instance model.Instance, call a2
 		RetCode:        adaptermetrics.CallRetCode(status, call.HTTPStatus),
 		Delay:          &call.Duration,
 		Timestamp:      call.CompletedAt.Add(-call.Duration),
-	}})
+	}}, call.StreamEventError != nil)
 }
 
 func a2aCallStatus(call a2aclient.CallCompletion) model.RetStatus {
