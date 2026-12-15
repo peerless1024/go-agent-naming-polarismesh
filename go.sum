@@ -127,8 +127,8 @@ github.com/pierrec/lz4/v4 v4.1.21/go.mod h1:gZWDp/Ze/IJXGXf23ltt2EXimqmTUXEy0GFu
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/polarismesh/polaris-go v1.8.0 h1:iEM+vVJaLK6OlJRmT+/y6EsDoDhmjGdB0CcDIdO8C/c=
-github.com/polarismesh/polaris-go v1.8.0/go.mod h1:rVg68XqVAAHl54sQaYq813mSbahLSgUcaMC639hwdNs=
+github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df h1:g83AQDc4HHnT62A19l8cSG4Xdt1eTi385PxHEis0o6I=
+github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df/go.mod h1:rVg68XqVAAHl54sQaYq813mSbahLSgUcaMC639hwdNs=
 github.com/polarismesh/specification v1.9.0-RC1 h1:N2vJpIgINUlYKdk3Qis3w1Mi+aXkdlUyyJaS+gcl5MU=
 github.com/polarismesh/specification v1.9.0-RC1/go.mod h1:Gb9OLXOELG4VwhxPh4DK6C0C3Z7FFYCmVkTW/d6+kvM=
 github.com/prometheus/client_golang v1.17.0 h1:rl2sfwZMtSthVU752MqfjQozy7blglC+1SOtjMAMh+Q=

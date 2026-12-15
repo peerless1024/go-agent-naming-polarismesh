@@ -68,6 +68,7 @@ type Runtime struct {
 	ownsSDKContext     bool
 	agentAPI           adapteragentapi.AgentAPI
 	skillAPI           api.SkillAPI
+	agentCatalog       AgentCatalog
 	metadataRegistrar  adapternaming.MetadataRegistrar
 	consumerAPI        adapternaming.InstanceLister
 	configuredCard     *a2aprotocolserver.AgentCard
@@ -137,6 +138,7 @@ func New(options ...Option) (*Runtime, error) {
 		ownsSDKContext:     false,
 		agentAPI:           opts.agentAPI,
 		skillAPI:           opts.skillAPI,
+		agentCatalog:       opts.agentCatalog,
 		metadataRegistrar:  opts.metadataRegistrar,
 		consumerAPI:        opts.consumerAPI,
 		configuredCard:     opts.agentCard,
@@ -340,6 +342,7 @@ func (r *Runtime) Resolver() (*adapternaming.Resolver, error) {
 			Service:   r.config.ServiceName,
 			Timeout:   r.config.PolarisRequestTimeout,
 			Lister:    r.consumerAPI,
+			MaxHops:   r.config.AutoDiscovery.MaxHops,
 		})
 	}
 	return r.resolver, nil

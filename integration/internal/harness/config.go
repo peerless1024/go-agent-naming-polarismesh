@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,10 +35,11 @@ import (
 )
 
 const (
-	owner     = "trpc-agent-naming-polarismesh-e2e"
-	ownerKey  = "examples.owner"
-	runIDKey  = "examples.run.id"
-	skillType = "skill"
+	owner       = "trpc-agent-naming-polarismesh-e2e"
+	ownerKey    = "examples.owner"
+	runIDKey    = "examples.run.id"
+	skillType   = "skill"
+	caseRootEnv = "POLARIS_E2E_CASE_ROOT"
 )
 
 // Config is the real Polaris endpoint and identity for one test process.
@@ -54,6 +56,7 @@ type Config struct {
 	ServiceToken   string
 	RequestTimeout time.Duration
 	http           *http.Client
+	runtimeDir     string
 }
 
 // Load reads the required Polaris environment, creates the shared namespace,
@@ -86,12 +89,33 @@ func Load(t *testing.T) *Config {
 			},
 		},
 	}
+	cfg.prepareCaseRuntime(t)
 	if err := cfg.ensureNamespace(context.Background()); err != nil {
 		t.Fatalf("ensure namespace %s: %v", cfg.Namespace, err)
 	}
 	t.Logf("Polaris integration run: server=%s namespace=%s run=%s",
 		cfg.Server, cfg.Namespace, cfg.RunID)
 	return cfg
+}
+
+func (c *Config) prepareCaseRuntime(t *testing.T) {
+	t.Helper()
+	root := strings.TrimSpace(os.Getenv(caseRootEnv))
+	if root == "" {
+		root = t.TempDir()
+	}
+	logDir := filepath.Join(root, "log")
+	cacheDir := filepath.Join(root, "polaris", "backup")
+	for _, dir := range []string{logDir, cacheDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("create case runtime directory %s: %v", dir, err)
+		}
+	}
+	if err := api.SetLoggersDir(logDir); err != nil {
+		t.Fatalf("set Polaris SDK log directory %s: %v", logDir, err)
+	}
+	c.runtimeDir = root
+	t.Logf("Polaris case runtime: root=%s log=%s cache=%s", root, logDir, cacheDir)
 }
 
 // DiscoverAddress returns the Polaris gRPC endpoint.
@@ -119,9 +143,11 @@ func (c *Config) SDK(enableSkill bool, options ...func(polarisconfig.Configurati
 	cfg := polarisconfig.NewDefaultConfiguration([]string{c.DiscoverAddress()})
 	cfg.GetGlobal().GetAPI().SetTimeout(c.RequestTimeout)
 	cfg.GetGlobal().GetAPI().SetMaxRetryTimes(0)
+	cfg.GetGlobal().GetServerConnector().SetConnectTimeout(c.RequestTimeout)
+	cfg.GetGlobal().GetServerConnector().SetMessageTimeout(c.RequestTimeout)
 	cfg.GetGlobal().GetAdmin().SetPort(0)
 	cfg.GetGlobal().GetStatReporter().SetEnable(false)
-	cfg.GetConsumer().GetLocalCache().SetPersistEnable(false)
+	c.configureCaseRuntime(cfg)
 	if c.Token != "" {
 		cfg.GetGlobal().GetServerConnector().SetToken(c.Token)
 	}
@@ -140,6 +166,15 @@ func (c *Config) SDK(enableSkill bool, options ...func(polarisconfig.Configurati
 		setup(cfg)
 	}
 	return api.InitContextByConfig(cfg)
+}
+
+func (c *Config) configureCaseRuntime(cfg polarisconfig.Configuration) {
+	if c.runtimeDir == "" {
+		return
+	}
+	localCache := cfg.GetConsumer().GetLocalCache()
+	localCache.SetPersistEnable(true)
+	localCache.SetPersistDir(filepath.Join(c.runtimeDir, "polaris", "backup"))
 }
 
 // Admin returns a Console service writer. The caller must close it.

@@ -8,7 +8,8 @@ the examples. The tests are guarded by the `integration` build tag, so normal
 
 | Suite | Real dependencies | Assertions |
 | --- | --- | --- |
-| [a2a](./a2a) | Polaris, loopback A2A | AgentCard metadata, discovery, unary call, streaming, cancellation |
+| [a2a](./a2a) | Polaris, loopback A2A | AgentCard metadata, discovery, unary call, streaming, cancellation, dynamic Agent search and invocation |
+| [a2a real catalog](#real-agent-discovery) | Polaris type-filtered Agent catalog, loopback A2A | `polaris-go` `AgentDiscoveryAPI`, selected Agent invocation, invalidation, hop limit, lazy SubAgent handoff |
 | [mcp](./mcp) | Polaris, loopback MCP | MCP metadata, Service Contract, discovery, Pool tool call |
 | [skill](./skill) | Polaris Skill data plane, loopback A2A | Publish, install, repository assembly, `skill_load` model injection |
 | [a2a-agentcard](./a2a-agentcard) | Polaris, loopback A2A | Registered Agent A calls two versioned Agent B instances; the provider's default mode validates the Polaris AI Registry AgentCard 1.0/0.3 multi-protocol enhancement |
@@ -34,6 +35,8 @@ the adapter Pool. No LLM API key is required.
 - Discovery gRPC, Console HTTP, and Skill gRPC endpoints.
 - Permission to create services, instances, and Skills in a non-`default`
   namespace.
+- A Polaris server that honors `SERVICES + SERVICE_TYPE_AI_AGENT` for the real
+  Agent discovery runner.
 
 Environment variables:
 
@@ -51,6 +54,11 @@ Environment variables:
 | `POLARIS_E2E_RUN_ID` | Run identifier | timestamp + random suffix |
 | `POLARIS_E2E_TIMEOUT` | Per-operation timeout | `30s` |
 
+Polaris authentication is disabled by default. Leave all token variables
+unset for such deployments. Set `POLARIS_TOKEN` only when the target server
+enables authentication. `POLARIS_CONSOLE_TOKEN` and `POLARIS_SERVICE_TOKEN`
+are optional overrides and fall back to `POLARIS_TOKEN`.
+
 ## Run
 
 Build every integration suite and AgentCard example before running:
@@ -61,6 +69,9 @@ make -C integration build
 
 This writes `integration/bin/<os>-<arch>/`. Runtime scripts only execute these
 binaries; they do not call `go test` or `go build`.
+`verify_auto_discovery.sh` is the source-checkout exception: it builds its
+dedicated binary when it is missing. The cloud package already contains that
+binary and does not require Go.
 
 ```bash
 export POLARIS_SERVER=your-polaris-host
@@ -75,6 +86,50 @@ POLARIS_SERVER=your-polaris-host \
   "integration/bin/$(go env GOOS)-$(go env GOARCH)/a2a.test" \
   -test.count=1 -test.v -test.timeout=10m
 ```
+
+Running a test binary directly uses a temporary per-case runtime directory, so
+its SDK logs and cache are removed with the test. Use `verify_all.sh` or
+`run_retained.sh` when the per-case `log/` and `polaris/` directories must be
+retained or packaged.
+
+### Real Agent Discovery
+
+`a2a.test` uses a test-local raw gRPC catalog so the existing A2A suite can
+validate the server protocol independently of the SDK. Use the dedicated
+runner to validate the real `polaris-go` `AgentDiscoveryAPI` from `go.mod`:
+
+```bash
+bash integration/verify_auto_discovery.sh \
+  --server=your-polaris-host \
+  --namespace=go-agent-naming-e2e \
+  --run-id=local-auto-discovery-01
+```
+
+The runner builds `a2a-auto-discovery.test` with
+`integration,polaris_agent_discovery` when the binary is missing. It registers
+two real AI_AGENT providers, searches the server catalog, invokes only the
+selected provider, and verifies candidate invalidation, hop limits, and lazy
+SubAgent handoff. No LLM is used.
+
+Local servers with non-default ports can use `--grpc-port` and `--http-port`:
+
+```bash
+bash integration/verify_auto_discovery.sh \
+  --server=127.0.0.1 --grpc-port=18091 --http-port=18090
+```
+
+For an authenticated server, export `POLARIS_TOKEN` before the same command.
+Set `POLARIS_CONSOLE_TOKEN` and `POLARIS_SERVICE_TOKEN` only when those APIs
+use different credentials. The runner logs `auth=disabled` or
+`auth=configured` without printing token values.
+
+The run writes the aggregate log to
+`integration/.logs/<run-id>-auto-discovery.log`. The test process runs in
+`integration/.logs/<run-id>-auto-discovery-run/`, with stdout/stderr and
+Polaris SDK logs in its `log/` directory and persisted LocalCache data in its
+`polaris/` directory. A server that does not implement the type-filtered Agent
+directory fails explicitly with `ErrCodeAgentDiscoveryUnsupported`; the runner
+does not fall back to the raw catalog or a static Agent.
 
 Build without a server:
 
@@ -116,9 +171,14 @@ The package contains the integration tree, `PACKAGE-INFO.txt`, `Makefile`, and
 these cloud entrypoints:
 
 - `integration/verify_all.sh`
+- `integration/verify_auto_discovery.sh`
 - `integration/run_retained.sh`
 - `integration/cleanup.sh`
 - `integration/pack-logs.sh`
+
+It also contains `a2a-auto-discovery.test`, compiled with
+`integration,polaris_agent_discovery` and the `polaris-go` revision pinned in
+`go.mod`.
 
 The cloud machine needs `bash`, `curl`, `jq`, and `unzip`, plus network access
 to Polaris. It does not need Go.
@@ -131,10 +191,15 @@ cd go-agent-naming-integration
 export POLARIS_SERVER=your-polaris-host
 bash integration/verify_all.sh --run-id cloud-verify-01
 
+# Real polaris-go AgentDiscoveryAPI validation:
+bash integration/verify_auto_discovery.sh \
+  --server="$POLARIS_SERVER" \
+  --run-id cloud-auto-discovery-01
+
 # Or retain selected suites:
 bash integration/run_retained.sh \
   --run-id cloud-inspect-01 \
-  --suite=a2a,mcp,skill,a2a-agentcard
+  --suite=a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard
 
 # Package logs for return to the local machine:
 bash integration/pack-logs.sh --run-id cloud-verify-01
@@ -147,14 +212,36 @@ bash integration/cleanup.sh \
   --polaris-server "$POLARIS_SERVER"
 ```
 
-`verify_all.sh` writes `integration/.logs/<run-id>.log`.
-`run_retained.sh` writes `integration/.retained/<run-id>/`.
-`pack-logs.sh` collects both into
+`verify_all.sh` writes the aggregate log to
+`integration/.logs/<run-id>.log`. It lists the tests in each prebuilt suite and
+starts one process per case. Each case runs in
+`integration/.logs/<run-id>/<suite>/<case>/`, where `log/` contains that
+process's stdout/stderr and Polaris SDK logs, while `polaris/` contains its
+persisted LocalCache data. Independent AgentCard subtests also get separate
+case directories. Child processes use a unique directory below that case's
+`processes/` directory, with their own `log/` and `polaris/` directories.
+
+Aggregate verification routes
+`TestA2AAutoDiscoverySearchInvalidationAndInvocation` to
+`a2a-auto-discovery.test`, which is built with
+`integration,polaris_agent_discovery` and uses the real
+`polaris-go` `AgentDiscoveryAPI`. The same case is skipped in `a2a.test`, so
+the raw gRPC catalog variant and the SDK-backed variant are not both run.
+
+`verify_auto_discovery.sh` writes the aggregate log to
+`integration/.logs/<run-id>-auto-discovery.log`. Its test process uses
+`integration/.logs/<run-id>-auto-discovery-run/` with the same `log/` and
+`polaris/` separation.
+
+`run_retained.sh` uses `integration/.retained/<run-id>/<suite>/` with the same
+per-process layout. Independent AgentCard multi-protocol subtests use separate
+retained processes. `pack-logs.sh` collects all of these directories into
 `integration/dist/go-agent-naming-logs-<run-id>.tar.gz`, adds run metadata, and
 excludes retained token env files.
 
-Polaris tokens must be configured on the cloud machine. No token or access
-URL is embedded by `build-materials.sh`.
+Polaris tokens are optional on the cloud machine and are required only when
+the target server enables authentication. No token or access URL is embedded
+by `build-materials.sh`.
 
 ## Retain Processes and Resources
 
@@ -165,7 +252,7 @@ available for inspection after the assertions pass:
 POLARIS_SERVER=your-polaris-host \
   bash integration/run_retained.sh \
   --run-id inspect-01 \
-  --suite=a2a,a2a-agentcard,skill
+  --suite=a2a,a2a-auto-discovery,a2a-agentcard,skill
 ```
 
 Each selected suite runs in a detached process and blocks in keep mode after
@@ -173,6 +260,29 @@ its checks succeed. The run ID and retained process manifest are stored below
 `integration/.retained/<run-id>/`. This command never performs cleanup.
 Re-running the same run ID and suite reuses an existing KEEP job and an
 already-published owned Skill; use a fresh run ID for an independent run.
+Each retained suite and child process keeps its own `log/` and `polaris/`
+directory below the run directory, so SDK logs and persisted cache files remain
+available to `pack-logs.sh` while the run is retained and after it is stopped.
+
+For cloud verification, prefer `run_retained.sh` over
+`verify_auto_discovery.sh --keep`. The retained runner survives SSH
+disconnection and returns after the KEEP marker. The A2A auto-discovery case
+keeps its coordinator, two providers, SDK connections, heartbeats, and remote
+registrations in one retained test process.
+
+Stop the retained processes without requiring a Polaris endpoint:
+
+```bash
+bash integration/cleanup.sh \
+  --run-id inspect-01 \
+  --stop-processes
+```
+
+The command does not invoke the Console cleanup helpers. The retained test
+receives SIGTERM and runs its normal `t.Cleanup`, so its run-scoped services
+and instances are normally removed during the graceful stop. Use the full
+cleanup command below only for resources left by an interrupted or force-killed
+run.
 
 Stop retained processes and delete the run-scoped remote resources together:
 
@@ -206,8 +316,8 @@ remaining `gan-e2e-<run-id>-*` resources:
 
 The run-ID form removes the A2A service, MCP service and its Service Contract,
 Skill Agent service, A2A AgentCard services, AgentCard multi-protocol services,
-and published Skill. Explicit `--service` and `--skill` arguments can be added
-for a custom run.
+the two real-catalog Agent providers, and published Skill. Explicit
+`--service` and `--skill` arguments can be added for a custom run.
 
 ## Resource Ownership
 

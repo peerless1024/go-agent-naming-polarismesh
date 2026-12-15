@@ -24,7 +24,7 @@ stop_retained_processes() {
         local adopted=false
         if [[ -n "${label}" ]] && command -v launchctl >/dev/null 2>&1; then
             local launch_pid
-            launch_pid="$(launchctl list 2>/dev/null | awk -v label="${label}" '$3 == label {print $1}')"
+            launch_pid="$(launchctl list 2>/dev/null | awk -v label="${label}" '$3 == label {print $1}' || true)"
             if [[ -n "${launch_pid}" && "${launch_pid}" != "-" && "${launch_pid}" != "${pid}" ]]; then
                 pid="${launch_pid}"
                 adopted=true
@@ -92,6 +92,7 @@ cleanup_usage() {
     cat <<'EOF'
 Usage: ./integration/cleanup.sh [options]
   --run-id ID                delete resources named gan-e2e-<ID>-*
+  --stop-processes           stop retained processes without requiring Polaris
   --service NAME             additional service to delete
   --contract-service NAME    additional service whose contracts to delete
   --skill NAME               additional Skill to delete
@@ -108,11 +109,17 @@ Normal integration tests clean up after themselves. Use this script only for
 an abandoned run whose resources still contain the printed run ID. With
 --run-id, retained test processes from run_retained.sh are stopped before
 remote services and Skills are deleted.
+
+Use --stop-processes with --run-id to stop only the retained processes. This
+command does not call the Console cleanup helpers. A retained test handles
+SIGTERM and runs its normal t.Cleanup, so it normally removes its own
+run-scoped services and instances during the graceful stop.
 EOF
 }
 
 declare -a REMAINING_ARGS=()
 RUN_ID=""
+STOP_PROCESSES=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --run-id=*)
@@ -123,6 +130,10 @@ while [[ $# -gt 0 ]]; do
             RUN_ID="${2:-}"
             shift 2
             ;;
+        --stop-processes)
+            STOP_PROCESSES=true
+            shift
+            ;;
         *)
             REMAINING_ARGS+=("$1")
             shift
@@ -132,6 +143,9 @@ done
 
 if [[ -n "${RUN_ID}" ]]; then
     cleanup_add_service "gan-e2e-${RUN_ID}-a2a"
+    cleanup_add_service "gan-e2e-${RUN_ID}-auto-billing"
+    cleanup_add_service "gan-e2e-${RUN_ID}-auto-order"
+    cleanup_add_service "gan-e2e-${RUN_ID}-auto-coordinator"
     cleanup_add_service "gan-e2e-${RUN_ID}-mcp" true
     cleanup_add_service "gan-e2e-${RUN_ID}-mcp-lifecycle" true
     cleanup_add_service "gan-e2e-${RUN_ID}-skill-agent"
@@ -147,6 +161,20 @@ if ((${#REMAINING_ARGS[@]})); then
     cleanup_parse_args "${REMAINING_ARGS[@]}"
 else
     cleanup_parse_args
+fi
+
+if [[ "${STOP_PROCESSES}" == "true" ]]; then
+    if [[ -z "${RUN_ID}" ]]; then
+        echo "--stop-processes requires --run-id" >&2
+        exit 2
+    fi
+    if [[ "${CLEANUP_DELETE}" == "true" || "${CLEANUP_DRY_RUN}" == "true" ]]; then
+        echo "--stop-processes cannot be combined with --delete-service or --dry-run" >&2
+        exit 2
+    fi
+    stop_retained_processes
+    echo "retained processes stopped: ${RUN_ID}"
+    exit 0
 fi
 
 if [[ -n "${RUN_ID}" && -f "${RETAINED_DIR}/${RUN_ID}/manifest.tsv" ]]; then

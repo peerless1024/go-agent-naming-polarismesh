@@ -20,7 +20,8 @@ Options:
   --run-id=id            Shared run ID for all retained services
   --namespace=name       Polaris namespace (default go-agent-naming-e2e)
   --suite=list           Comma-separated suites to start:
-                         a2a,mcp,skill,a2a-agentcard,agentcard-10,agentcard-03,agentcard-noserve
+                         a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard,
+                         agentcard-10,agentcard-03,agentcard-noserve
   --start-timeout=secs   Wait for each suite to print its KEEP marker
   --bin-dir=DIR          Use prebuilt integration binaries
   -h, --help             Show this help
@@ -67,7 +68,7 @@ fi
 [[ -n "${BIN_DIR}" ]] ||
     BIN_DIR="${ROOT_DIR}/integration/bin/${host_os}-${host_arch}"
 [[ "${BIN_DIR}" == /* ]] || BIN_DIR="${ROOT_DIR}/${BIN_DIR}"
-for binary in a2a.test mcp.test skill.test a2a-agentcard.test \
+for binary in a2a.test a2a-auto-discovery.test mcp.test skill.test a2a-agentcard.test \
     agentcard-provider agentcard-client; do
     if [[ ! -x "${BIN_DIR}/${binary}" ]]; then
         echo "binary not found or not executable: ${BIN_DIR}/${binary}; run make -C integration build" >&2
@@ -141,13 +142,16 @@ start_process() {
         return 0
     fi
     local ready="${log}.ready"
+    local work_dir="${RET_DIR}/${name}"
+    local process_root="${work_dir}/processes"
+    mkdir -p "${work_dir}/log" "${process_root}" "$(dirname "${log}")"
     local quoted_args=""
     local arg
     for arg in "$@"; do
         quoted_args="${quoted_args} $(printf '%q' "${arg}")"
     done
     local command
-    command="set -a; source '${ENV_FILE}'; set +a; export POLARIS_E2E_KEEP_READY_FILE='${ready}'; cd '${ROOT_DIR}'; $(printf '%q' "${executable}")${quoted_args} > '${log}' 2>&1 & child=\$!; trap 'kill -TERM \$child 2>/dev/null; wait \$child; exit 0' TERM INT HUP; wait \$child; exit 0"
+    command="set -a; source '${ENV_FILE}'; set +a; export POLARIS_E2E_KEEP_READY_FILE='${ready}'; export POLARIS_E2E_PROCESS_ROOT='${process_root}'; export POLARIS_E2E_CASE_ROOT='${work_dir}'; cd '${work_dir}'; $(printf '%q' "${executable}")${quoted_args} > '${log}' 2>&1 & child=\$!; trap 'kill -TERM \$child 2>/dev/null; wait \$child; exit 0' TERM INT HUP; wait \$child; exit 0"
     local label=""
     local pid=""
     if [[ "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
@@ -251,6 +255,7 @@ declare -a STARTED=()
 
 suite_package() {
     case "$1" in
+        a2a-auto-discovery) printf 'a2a-auto-discovery' ;;
         agentcard-10|agentcard-03|agentcard-noserve) printf 'a2a-agentcard' ;;
         *) printf '%s' "$1" ;;
     esac
@@ -258,7 +263,7 @@ suite_package() {
 
 start() {
     local name="$1"
-    local log="${RET_DIR}/${name}.log"
+    local log="${RET_DIR}/${name}/log/${name}.log"
     shift
     if ! should_start "${name}"; then
         return 0
@@ -284,7 +289,9 @@ start() {
     STARTED+=("${record}")
 }
 
-start a2a
+start a2a -run '^TestA2ARegistrationDiscoveryStreamingAndCancellation$'
+start a2a-auto-discovery \
+    -run '^TestA2AAutoDiscoverySearchInvalidationAndInvocation$'
 start mcp -run '^TestMCPMetadataContractDiscoveryAndPool$'
 start skill
 start a2a-agentcard \
@@ -300,7 +307,7 @@ failures=0
 for record in ${STARTED[@]+"${STARTED[@]}"}; do
     name="${record%%|*}"
     pid="${record#*|}"
-    if ! wait_for_keep "${name}" "${pid}" "${RET_DIR}/${name}.log"; then
+    if ! wait_for_keep "${name}" "${pid}" "${RET_DIR}/${name}/log/${name}.log"; then
         failures=$((failures + 1))
     fi
 done
@@ -319,8 +326,10 @@ while IFS=$'\t' read -r label pid log test start command_line; do
     fi
 done < "${MANIFEST}"
 echo
-echo "Cleanup when authorized:"
-echo "  ./integration/cleanup.sh --run-id=${RUN_ID} --delete-service --force --polaris-server=${SERVER} --namespace=${NAMESPACE}"
+echo "Stop retained processes:"
+echo "  ./integration/cleanup.sh --run-id=${RUN_ID} --stop-processes"
+echo "Cleanup abandoned remote resources when authorized:"
+echo "  ./integration/cleanup.sh --run-id=${RUN_ID} --delete-service --force --polaris-server=${SERVER} --polaris-http-port=${POLARIS_HTTP_PORT:-8090} --namespace=${NAMESPACE}"
 
 if ((failures > 0)); then
     echo "${failures} retained suite(s) failed before the KEEP marker" >&2

@@ -81,3 +81,6 @@
   `v2.2.0.0` 或更新版本。
 - 增加测试、race 验证、README 文档和 CI。
 - 要求 Go 1.21。
+- 增加默认关闭的动态 Agent 发现，提供 `discover_agents` 和 `invoke_agent`、
+  按运行隔离的候选 ID、目录复核、只查询选中实例、静态回退、懒加载
+  SubAgent、可信跳数调用链中间件，以及按构建标签隔离的 Polaris 目录适配。

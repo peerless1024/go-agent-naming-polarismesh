@@ -33,6 +33,7 @@ type runtimeOptions struct {
 	sdkContext        api.SDKContext
 	agentAPI          adapteragentapi.AgentAPI
 	skillAPI          api.SkillAPI
+	agentCatalog      AgentCatalog
 	metadataRegistrar adapternaming.MetadataRegistrar
 	consumerAPI       adapternaming.InstanceLister
 	agentCard         *a2aprotocolserver.AgentCard
@@ -147,6 +148,13 @@ func WithAgentAPI(agentAPI adapteragentapi.AgentAPI) Option {
 func WithSkillAPI(skillAPI api.SkillAPI) Option {
 	return func(options *runtimeOptions) {
 		options.skillAPI = skillAPI
+	}
+}
+
+// WithAgentCatalog injects the dynamic AI Agent catalog implementation.
+func WithAgentCatalog(catalog AgentCatalog) Option {
+	return func(options *runtimeOptions) {
+		options.agentCatalog = catalog
 	}
 }
 

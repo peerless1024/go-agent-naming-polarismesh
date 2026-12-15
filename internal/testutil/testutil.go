@@ -186,13 +186,15 @@ func InstanceWithProtocolMetadata(
 	metadata map[string]string,
 ) model.Instance {
 	instance := &apiservice.Instance{
-		Id:       wrapperspb.String(id),
-		Host:     wrapperspb.String(host),
-		Port:     wrapperspb.UInt32(port),
-		Healthy:  wrapperspb.Bool(healthy),
-		Isolate:  wrapperspb.Bool(isolated),
-		Protocol: wrapperspb.String(protocol),
-		Metadata: CloneStringMap(metadata),
+		Id:        wrapperspb.String(id),
+		Namespace: wrapperspb.String("Production"),
+		Service:   wrapperspb.String("customer-agent"),
+		Host:      wrapperspb.String(host),
+		Port:      wrapperspb.UInt32(port),
+		Healthy:   wrapperspb.Bool(healthy),
+		Isolate:   wrapperspb.Bool(isolated),
+		Protocol:  wrapperspb.String(protocol),
+		Metadata:  CloneStringMap(metadata),
 	}
 	return modelpb.NewInstanceInProto(
 		instance,

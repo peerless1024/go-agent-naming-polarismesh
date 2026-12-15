@@ -97,6 +97,7 @@ command -v "${GO_BIN}" >/dev/null 2>&1 || die "Go binary not found: ${GO_BIN}"
 [[ -f "${REPO_ROOT}/go.mod" ]] || die "missing go.mod"
 [[ -f "${REPO_ROOT}/integration/Makefile" ]] || die "missing integration/Makefile"
 [[ -f "${REPO_ROOT}/integration/verify_all.sh" ]] || die "missing integration/verify_all.sh"
+[[ -f "${REPO_ROOT}/integration/verify_auto_discovery.sh" ]] || die "missing integration/verify_auto_discovery.sh"
 [[ -f "${REPO_ROOT}/integration/run_retained.sh" ]] || die "missing integration/run_retained.sh"
 [[ -f "${REPO_ROOT}/integration/cleanup.sh" ]] || die "missing integration/cleanup.sh"
 
@@ -179,12 +180,16 @@ fi
     printf 'target=%s\n' "${TARGET}"
     printf 'binary_dir=%s\n' "${binary_rel}"
     printf 'entrypoint=integration/verify_all.sh\n'
+    printf 'auto_discovery_entrypoint=integration/verify_auto_discovery.sh\n'
+    printf 'auto_discovery_binary=%s/a2a-auto-discovery.test\n' "${binary_rel}"
+    printf 'auto_discovery_tags=integration,polaris_agent_discovery\n'
 } > "${bundle_dir}/PACKAGE-INFO.txt"
 
 required_files=(
     "go.mod"
     "go.sum"
     "integration/verify_all.sh"
+    "integration/verify_auto_discovery.sh"
     "integration/run_retained.sh"
     "integration/cleanup.sh"
     "integration/pack-logs.sh"
@@ -193,6 +198,7 @@ required_files=(
     "integration/README.zh_CN.md"
     "examples/a2a-agentcard/provider/main.go"
     "${binary_rel}/a2a.test"
+    "${binary_rel}/a2a-auto-discovery.test"
     "${binary_rel}/mcp.test"
     "${binary_rel}/skill.test"
     "${binary_rel}/a2a-agentcard.test"

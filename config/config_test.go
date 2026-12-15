@@ -45,6 +45,18 @@ func TestConfigValidate(t *testing.T) {
 		{name: "skill without version", mutate: func(c *Config) {
 			c.SkillRefs = []SkillRef{{Namespace: "Production", Name: "demo"}}
 		}, wantErr: true},
+		{name: "auto discovery other namespace", mutate: func(c *Config) {
+			c.AutoDiscovery.Namespaces = []string{"Development"}
+		}, wantErr: true},
+		{name: "auto discovery empty namespace", mutate: func(c *Config) {
+			c.AutoDiscovery.Namespaces = []string{" "}
+		}, wantErr: true},
+		{name: "auto discovery too many candidates", mutate: func(c *Config) {
+			c.AutoDiscovery.MaxCandidates = 11
+		}, wantErr: true},
+		{name: "auto discovery too many hops", mutate: func(c *Config) {
+			c.AutoDiscovery.MaxHops = 6
+		}, wantErr: true},
 	}
 
 	for _, test := range tests {
@@ -85,6 +97,40 @@ func TestConfigNormalizePreservesLegacyServiceSkillMerge(t *testing.T) {
 
 	config.SkillMode = SkillModeNames
 	require.Equal(t, SkillModeNames, config.Normalize().SkillMode)
+}
+
+func TestAutoDiscoveryDefaultsAndNormalization(t *testing.T) {
+	defaults := DefaultConfig()
+	require.False(t, defaults.AutoDiscovery.Enabled)
+	require.Empty(t, defaults.AutoDiscovery.Namespaces)
+	require.Equal(t, 10, defaults.AutoDiscovery.MaxCandidates)
+	require.Equal(t, 3, defaults.AutoDiscovery.MaxHops)
+
+	config := Config{
+		Namespace:        "Production",
+		ServiceName:      "customer-agent",
+		RegistrationPort: 1,
+		AutoDiscovery: AutoDiscoveryConfig{
+			Namespaces: []string{" Production ", "Production"},
+		},
+	}
+	normalized := config.Normalize()
+	require.Equal(t, []string{"Production"}, normalized.AutoDiscovery.Namespaces)
+	require.Equal(t, 10, normalized.AutoDiscovery.MaxCandidates)
+	require.Equal(t, 3, normalized.AutoDiscovery.MaxHops)
+	require.Equal(t, []string{" Production ", "Production"}, config.AutoDiscovery.Namespaces)
+	require.NoError(t, normalized.Validate())
+}
+
+func TestAutoDiscoveryAcceptsCurrentNamespace(t *testing.T) {
+	config := providerConfig()
+	config.AutoDiscovery.Enabled = true
+	config.AutoDiscovery.Namespaces = []string{"Production"}
+	require.NoError(t, config.Validate())
+
+	config = providerConfig()
+	config.AutoDiscovery = AutoDiscoveryConfig{}
+	require.NoError(t, config.Validate())
 }
 
 func providerConfig() Config {

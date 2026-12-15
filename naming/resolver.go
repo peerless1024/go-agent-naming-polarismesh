@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/polarismesh/polaris-go/api"
 	"github.com/polarismesh/polaris-go/pkg/model"
+	modelpb "github.com/polarismesh/polaris-go/pkg/model/pb"
 	a2aclient "trpc.group/trpc-go/trpc-a2a-go/v2/client"
 	a2aprotocolserver "trpc.group/trpc-go/trpc-a2a-go/v2/server"
 	"trpc.group/trpc-go/trpc-agent-go/agent"
@@ -30,6 +32,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/event"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/agentcard"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/agentchain"
 	adaptererrors "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/errors"
 	adaptermetrics "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/metrics"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -38,6 +41,7 @@ import (
 const (
 	maxResolverCallerEntries = 1024
 	resolverFallbackTTL      = 30 * time.Second
+	metadataPushEmptyProtect = "internal-empty-protection"
 )
 
 var (
@@ -71,6 +75,10 @@ type Resolver struct {
 	timeout         time.Duration
 	lister          InstanceLister
 	protocolBinding string
+	expectedName    string
+	rejectProtected bool
+	requireOrigin   bool
+	maxHops         int
 
 	mu       sync.RWMutex
 	closed   bool
@@ -88,6 +96,14 @@ type ResolverOptions struct {
 	Timeout         time.Duration
 	Lister          InstanceLister
 	ProtocolBinding string
+	// ExpectedAgentName rejects instances whose AgentCard belongs to another Agent.
+	ExpectedAgentName string
+	// RejectPushEmptyProtection rejects instances retained only by server-side push-empty protection.
+	RejectPushEmptyProtection bool
+	// RequireInstanceOrigin requires each instance to belong to the requested service.
+	RequireInstanceOrigin bool
+	// MaxHops tightens the inbound budget for known-service delegation.
+	MaxHops int
 }
 
 type resolverCaller struct {
@@ -116,6 +132,10 @@ func NewResolver(options ResolverOptions) *Resolver {
 		timeout:         options.Timeout,
 		lister:          options.Lister,
 		protocolBinding: options.ProtocolBinding,
+		expectedName:    options.ExpectedAgentName,
+		rejectProtected: options.RejectPushEmptyProtection,
+		requireOrigin:   options.RequireInstanceOrigin,
+		maxHops:         options.MaxHops,
 		bindingStates:   make(map[string]*resolverBindingState),
 		now:             time.Now,
 		closedCh:        make(chan struct{}),
@@ -228,7 +248,13 @@ func (r *Resolver) resolveOnce(
 		},
 	}
 	request.SetRetryCount(0)
-	response, err := r.lister.GetInstances(request)
+	var response *model.InstancesResponse
+	var err error
+	if contextual, ok := r.lister.(ContextInstanceLister); ok {
+		response, err = contextual.GetInstancesWithContext(ctx, request)
+	} else {
+		response, err = r.lister.GetInstances(request)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, false, ctxErr
 	}
@@ -247,11 +273,34 @@ func (r *Resolver) resolveOnce(
 		if instance == nil || !instance.IsHealthy() || instance.IsIsolated() {
 			continue
 		}
+		if r.requireOrigin && !r.matchesInstanceOrigin(instance) {
+			rejected = append(rejected, fmt.Errorf("instance %s: service origin does not match", instance.GetId()))
+			adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
+			continue
+		}
+		if r.rejectProtected {
+			if _, protected := instance.GetMetadata()[metadataPushEmptyProtect]; protected {
+				rejected = append(rejected, fmt.Errorf(
+					"instance %s: retained by push-empty protection", instance.GetId()))
+				adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
+				log.Warnf("skip push-empty protected A2A Agent instance %s", instance.GetId())
+				continue
+			}
+		}
 		resolved, err := resolveInstance(instance, protocolBinding)
 		if err != nil {
 			rejected = append(rejected, fmt.Errorf("instance %s: %w", instance.GetId(), err))
 			adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
 			log.Warnf("skip invalid A2A Agent instance %s: %v", instance.GetId(), err)
+			continue
+		}
+		if r.expectedName != "" && resolved.Card.Name != r.expectedName {
+			rejected = append(rejected, fmt.Errorf(
+				"instance %s: AgentCard name %q does not match %q",
+				instance.GetId(), resolved.Card.Name, r.expectedName))
+			adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
+			log.Warnf("skip A2A Agent instance %s with unexpected AgentCard name %q",
+				instance.GetId(), resolved.Card.Name)
 			continue
 		}
 		candidates = append(candidates, resolved)
@@ -300,6 +349,16 @@ func (r *Resolver) resolveOnce(
 	return &result, false, nil
 }
 
+func (r *Resolver) matchesInstanceOrigin(instance model.Instance) bool {
+	if instance, ok := instance.(*modelpb.InstanceInProto); ok {
+		// GetNamespace and GetService are derived from the response service
+		// header. The original instance can belong to an alias or export target.
+		return instance.Instance.GetNamespace().GetValue() == r.namespace &&
+			instance.Instance.GetService().GetValue() == r.service
+	}
+	return instance.GetNamespace() == r.namespace && instance.GetService() == r.service
+}
+
 // NewRemoteAgent returns an agent.Agent that rediscovers the target instance
 // before each new invocation. One Run call keeps one instance for its whole
 // event stream; partial-output retries remain the caller's responsibility.
@@ -340,6 +399,7 @@ func (r *Resolver) NewRemoteAgentWithBinding(
 // RemoteAgentOptionsFactory supplies options for one newly constructed A2A
 // client. Return a new http.Client if options change its timeout or transport;
 // sharing an immutable Transport or authentication provider is supported.
+// For trusted delegation chains the resolver installs its HTTP request handler.
 // A superseded build can invoke the factory again, so it must be replay-safe.
 type RemoteAgentOptionsFactory func(context.Context) ([]a2aagent.Option, error)
 
@@ -403,10 +463,11 @@ type dynamicRemoteAgent struct {
 	protocolBinding string
 	factories       []RemoteAgentOptionsFactory
 
-	build      chan struct{}
-	mu         sync.RWMutex
-	current    *a2aagent.A2AAgent
-	currentKey string
+	build          chan struct{}
+	mu             sync.RWMutex
+	current        *a2aagent.A2AAgent
+	currentKey     string
+	currentChained bool
 }
 
 func (a *dynamicRemoteAgent) Run(
@@ -416,6 +477,20 @@ func (a *dynamicRemoteAgent) Run(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if chain, ok := agentchain.FromContext(ctx); ok {
+		if err := chain.Validate(); err != nil {
+			return nil, err
+		}
+		if a.resolver.maxHops > 0 && chain.MaxHops > a.resolver.maxHops {
+			chain.MaxHops = a.resolver.maxHops
+		}
+		if chain.HopCount >= chain.MaxHops {
+			adaptermetrics.ReportAutoDiscoveryHopLimit(a.resolver.namespace)
+			return nil, errors.New("remote Agent hop limit reached")
+		}
+		chain.HopCount++
+		ctx = agentchain.WithContext(ctx, chain)
+	}
 	remote, err := a.remoteForRun(ctx)
 	if err != nil {
 		return nil, err
@@ -424,6 +499,7 @@ func (a *dynamicRemoteAgent) Run(
 }
 
 func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (*a2aagent.A2AAgent, error) {
+	_, chained := agentchain.FromContext(ctx)
 	resolved, err := a.resolver.ResolveWithBinding(ctx, a.callerKey, a.protocolBinding)
 	if err != nil {
 		return nil, err
@@ -439,10 +515,10 @@ func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (*a2aagent.A2AAge
 		return nil, err
 	}
 	a.mu.RLock()
-	remote, currentKey := a.current, a.currentKey
+	remote, currentKey, currentChained := a.current, a.currentKey, a.currentChained
 	a.mu.RUnlock()
 	a.resolver.mu.RUnlock()
-	if current && remote != nil && currentKey == key {
+	if current && remote != nil && currentKey == key && currentChained == chained {
 		return remote, nil
 	}
 
@@ -476,13 +552,13 @@ func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (*a2aagent.A2AAge
 			return nil, err
 		}
 		a.mu.RLock()
-		remote, currentKey = a.current, a.currentKey
+		remote, currentKey, currentChained = a.current, a.currentKey, a.currentChained
 		a.mu.RUnlock()
 		a.resolver.mu.RUnlock()
 		if !current {
 			continue
 		}
-		if remote != nil && currentKey == key {
+		if remote != nil && currentKey == key && currentChained == chained {
 			return remote, nil
 		}
 		remote, err = a.resolver.buildRemoteAgentForResolved(ctx, resolved, a.factories)
@@ -505,7 +581,7 @@ func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (*a2aagent.A2AAge
 			continue
 		}
 		a.mu.Lock()
-		a.current, a.currentKey = remote, key
+		a.current, a.currentKey, a.currentChained = remote, key, chained
 		a.mu.Unlock()
 		a.resolver.mu.RUnlock()
 		return remote, nil
@@ -595,6 +671,11 @@ func (r *Resolver) buildRemoteAgentForResolved(
 			a2aagent.WithA2AClientExtraOptions(a2aclient.WithProtocolBinding(binding)),
 		)
 	}
+	if _, chained := agentchain.FromContext(ctx); chained {
+		buildOptions = append(buildOptions, a2aagent.WithA2AClientExtraOptions(
+			a2aclient.WithHTTPReqHandler(delegatedRemoteHTTPHandler{}),
+		))
+	}
 	remote, err := a2aagent.New(buildOptions...)
 	if err != nil {
 		return nil, adaptererrors.WrapError("create A2A client", err)
@@ -603,6 +684,33 @@ func (r *Resolver) buildRemoteAgentForResolved(
 		return nil, err
 	}
 	return remote, nil
+}
+
+type delegatedRemoteHTTPHandler struct{}
+
+func (delegatedRemoteHTTPHandler) Handle(
+	ctx context.Context, client *http.Client, request *http.Request,
+) (*http.Response, error) {
+	if client == nil {
+		return nil, errors.New("A2A HTTP client is nil")
+	}
+	chain, ok := agentchain.FromContext(ctx)
+	if !ok {
+		return nil, errors.New("trusted Agent delegation chain is required")
+	}
+	request = request.Clone(ctx)
+	agentchain.SetHeaders(request.Header, chain)
+	request.GetBody = nil
+	callClient := *client
+	callClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	response, err := callClient.Do(request)
+	if err == nil && (response.StatusCode < 200 || response.StatusCode >= 300) {
+		_ = response.Body.Close()
+		return nil, fmt.Errorf("A2A endpoint returned HTTP status %d", response.StatusCode)
+	}
+	return response, err
 }
 
 func clientCardForResolved(resolved ResolvedAgent) (a2aprotocolserver.AgentCard, error) {

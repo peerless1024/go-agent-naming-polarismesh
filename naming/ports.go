@@ -11,6 +11,7 @@
 package naming
 
 import (
+	"context"
 	"errors"
 
 	"github.com/polarismesh/polaris-go/api"
@@ -42,4 +43,12 @@ type MetadataRegistrar interface {
 // InstanceLister is the subset of ConsumerAPI used by the resolver.
 type InstanceLister interface {
 	GetInstances(req *api.GetInstancesRequest) (*model.InstancesResponse, error)
+}
+
+// ContextInstanceLister is an optional instance lister that receives the caller context.
+// It lets dynamic Agent invocation propagate per-call credentials and cancellation.
+type ContextInstanceLister interface {
+	GetInstancesWithContext(
+		ctx context.Context, req *api.GetInstancesRequest,
+	) (*model.InstancesResponse, error)
 }

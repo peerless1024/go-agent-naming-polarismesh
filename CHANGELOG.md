@@ -89,3 +89,7 @@ All notable changes to this project will be documented in this file.
   `extended_metadata` requires Polaris `v2.2.0.0` or newer.
 - Add tests, race validation, README documentation, and CI.
 - Require Go 1.21.
+- Add default-off dynamic Agent discovery with `discover_agents` and
+  `invoke_agent`, run-scoped candidate IDs, catalog revalidation, selected-only
+  instance resolution, static fallback, lazy SubAgents, trusted hop-chain
+  middleware, and a build-tagged Polaris catalog adapter.

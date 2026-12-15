@@ -59,6 +59,47 @@ func TestPrebuiltAgentCardExamples(t *testing.T) {
 	}
 }
 
+func TestExampleProcessDirUsesConfiguredRoot(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("POLARIS_E2E_PROCESS_ROOT", root)
+	t.Setenv("POLARIS_E2E_CASE_ROOT", filepath.Join(root, "parent-case"))
+
+	first := exampleProcessDir(t, "provider")
+	second := exampleProcessDir(t, "provider")
+	if first == second {
+		t.Fatalf("process directories must be unique: %s", first)
+	}
+	for _, processDir := range []string{first, second} {
+		relative, err := filepath.Rel(root, processDir)
+		if err != nil {
+			t.Fatalf("resolve process directory relative to root: %v", err)
+		}
+		if relative == ".." || filepath.IsAbs(relative) {
+			t.Fatalf("process directory %s is outside root %s", processDir, root)
+		}
+		info, err := os.Stat(filepath.Join(processDir, "log"))
+		if err != nil {
+			t.Fatalf("stat process log directory: %v", err)
+		}
+		if !info.IsDir() {
+			t.Fatalf("process log path is not a directory: %s", info.Name())
+		}
+		matches := 0
+		for _, item := range exampleProcessEnv(processDir) {
+			if !strings.HasPrefix(item, "POLARIS_E2E_CASE_ROOT=") {
+				continue
+			}
+			matches++
+			if item != "POLARIS_E2E_CASE_ROOT="+processDir {
+				t.Fatalf("process case root = %q, want %q", item, processDir)
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("process case root entries = %d, want 1", matches)
+		}
+	}
+}
+
 func TestA2AAgentCardExampleAcrossProcesses(t *testing.T) {
 	cfg := harness.Load(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
@@ -333,20 +374,29 @@ func runClient(
 	args ...string,
 ) clientOutput {
 	t.Helper()
-	command := exec.CommandContext(ctx, binary, args...)
-	command.Dir = exampleRoot(t)
-	command.Env = os.Environ()
-	raw, err := command.Output()
+	processDir := exampleProcessDir(t, filepath.Base(binary))
+	logPath := filepath.Join(processDir, "log", filepath.Base(binary)+".log")
+	logFile, err := os.Create(logPath)
 	if err != nil {
-		var stderr []byte
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr = exitErr.Stderr
-		}
-		t.Fatalf("run example client: %v\nstdout:\n%s\nstderr:\n%s", err, raw, stderr)
+		t.Fatalf("create %s log: %v", filepath.Base(binary), err)
+	}
+	defer logFile.Close()
+
+	command := exec.CommandContext(ctx, binary, args...)
+	command.Dir = processDir
+	command.Env = exampleProcessEnv(processDir)
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	command.Stdout = io.MultiWriter(&stdout, logFile)
+	command.Stderr = io.MultiWriter(&stderr, logFile)
+	err = command.Run()
+	t.Logf("example client workdir=%s log=%s", processDir, logPath)
+	if err != nil {
+		t.Fatalf("run example client: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	var output clientOutput
-	if err := json.Unmarshal(raw, &output); err != nil {
-		t.Fatalf("decode example client output: %v\n%s", err, raw)
+	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+		t.Fatalf("decode example client output: %v\n%s", err, stdout.String())
 	}
 	return output
 }
@@ -459,6 +509,40 @@ func withArgs(base []string, extra ...string) []string {
 	return append(result, extra...)
 }
 
+func exampleProcessDir(t *testing.T, name string) string {
+	t.Helper()
+	root := strings.TrimSpace(os.Getenv("POLARIS_E2E_PROCESS_ROOT"))
+	if root == "" {
+		root = t.TempDir()
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create example process root %s: %v", root, err)
+	}
+	prefix := strings.ReplaceAll(t.Name(), "/", "-") + "-" + name
+	prefix = strings.ReplaceAll(prefix, "\\", "-")
+	processDir, err := os.MkdirTemp(root, prefix+"-")
+	if err != nil {
+		t.Fatalf("create %s process directory: %v", name, err)
+	}
+	if err := os.Mkdir(filepath.Join(processDir, "log"), 0o755); err != nil {
+		t.Fatalf("create %s log directory: %v", name, err)
+	}
+	return processDir
+}
+
+func exampleProcessEnv(processDir string) []string {
+	const caseRootPrefix = "POLARIS_E2E_CASE_ROOT="
+	environment := os.Environ()
+	result := make([]string, 0, len(environment)+1)
+	for _, item := range environment {
+		if strings.HasPrefix(item, caseRootPrefix) {
+			continue
+		}
+		result = append(result, item)
+	}
+	return append(result, caseRootPrefix+processDir)
+}
+
 type exampleProcess struct {
 	name   string
 	cmd    *exec.Cmd
@@ -469,14 +553,15 @@ type exampleProcess struct {
 
 func startExampleProcess(t *testing.T, name, binary string, args ...string) *exampleProcess {
 	t.Helper()
-	logPath := filepath.Join(t.TempDir(), name+".log")
+	processDir := exampleProcessDir(t, name)
+	logPath := filepath.Join(processDir, "log", name+".log")
 	logFile, err := os.Create(logPath)
 	if err != nil {
 		t.Fatalf("create %s log: %v", name, err)
 	}
 	command := exec.Command(binary, args...)
-	command.Dir = exampleRoot(t)
-	command.Env = os.Environ()
+	command.Dir = processDir
+	command.Env = exampleProcessEnv(processDir)
 	command.Stdout = logFile
 	command.Stderr = logFile
 	if err := command.Start(); err != nil {
@@ -489,6 +574,7 @@ func startExampleProcess(t *testing.T, name, binary string, args ...string) *exa
 		log:  logPath,
 		done: make(chan error, 1),
 	}
+	t.Logf("started %s pid=%d workdir=%s log=%s", name, command.Process.Pid, processDir, logPath)
 	go func() {
 		err := command.Wait()
 		_ = logFile.Close()

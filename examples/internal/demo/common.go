@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -42,6 +43,8 @@ var invocationSequence atomic.Uint64
 
 // OwnerLabel marks resources created by the runnable examples.
 const OwnerLabel = "examples.owner"
+
+const caseRootEnvironment = "POLARIS_E2E_CASE_ROOT"
 
 // ConfigureLogging keeps normal CLI output parseable; -debug enables Agent logs.
 func ConfigureLogging(debug bool) {
@@ -93,7 +96,9 @@ func NewSDK(
 	cfg.GetGlobal().GetAPI().SetMaxRetryTimes(0)
 	cfg.GetGlobal().GetAdmin().SetPort(0)
 	cfg.GetGlobal().GetStatReporter().SetEnable(false)
-	cfg.GetConsumer().GetLocalCache().SetPersistEnable(false)
+	if err := configureRuntimeDirectories(cfg); err != nil {
+		return nil, err
+	}
 	if token := os.Getenv("POLARIS_TOKEN"); token != "" {
 		cfg.GetGlobal().GetServerConnector().SetToken(token)
 	}
@@ -111,6 +116,28 @@ func NewSDK(
 		setup(cfg)
 	}
 	return api.InitContextByConfig(cfg)
+}
+
+func configureRuntimeDirectories(cfg polarisconfig.Configuration) error {
+	root := strings.TrimSpace(os.Getenv(caseRootEnvironment))
+	if root == "" {
+		cfg.GetConsumer().GetLocalCache().SetPersistEnable(false)
+		return nil
+	}
+	logDir := filepath.Join(root, "log")
+	cacheDir := filepath.Join(root, "polaris", "backup")
+	for _, dir := range []string{logDir, cacheDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create example runtime directory %s: %w", dir, err)
+		}
+	}
+	if err := api.SetLoggersDir(logDir); err != nil {
+		return fmt.Errorf("set Polaris SDK log directory %s: %w", logDir, err)
+	}
+	localCache := cfg.GetConsumer().GetLocalCache()
+	localCache.SetPersistEnable(true)
+	localCache.SetPersistDir(cacheDir)
+	return nil
 }
 
 // SignalContext cancels on SIGINT or SIGTERM.

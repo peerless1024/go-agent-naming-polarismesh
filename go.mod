@@ -5,7 +5,7 @@ go 1.21
 require (
 	github.com/google/uuid v1.6.0
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
-	github.com/polarismesh/polaris-go v1.8.0
+	github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df
 	github.com/polarismesh/specification v1.9.0-RC1
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/protobuf v1.36.5
@@ -21,7 +21,7 @@ require (
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/openai/openai-go v1.12.0 // indirect
 	github.com/panjf2000/ants/v2 v2.10.0 // indirect
-	google.golang.org/grpc v1.67.0 // indirect
+	google.golang.org/grpc v1.67.0
 )
 
 require (

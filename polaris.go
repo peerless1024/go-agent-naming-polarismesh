@@ -32,6 +32,8 @@ import (
 type (
 	// Config is the adapter configuration.
 	Config = config.Config
+	// AutoDiscoveryConfig configures dynamic A2A Agent discovery.
+	AutoDiscoveryConfig = config.AutoDiscoveryConfig
 	// SkillRef identifies a Polaris Skill version.
 	SkillRef = config.SkillRef
 	// Runtime owns the adapter lifecycle.
@@ -70,6 +72,48 @@ type (
 	MetadataRegistrar = naming.MetadataRegistrar
 	// InstanceLister is the ConsumerAPI subset used by discovery.
 	InstanceLister = naming.InstanceLister
+	// ContextInstanceLister receives the caller context during instance discovery.
+	ContextInstanceLister = naming.ContextInstanceLister
+	// AutoDiscovery owns the model-visible dynamic Agent discovery tools.
+	AutoDiscovery = agent.AutoDiscovery
+	// AutoDiscoveryOption configures one AutoDiscovery component.
+	AutoDiscoveryOption = agent.AutoDiscoveryOption
+	// DiscoveredSubAgents contains lazy Agents for one request-scoped coordinator.
+	DiscoveredSubAgents = agent.DiscoveredSubAgents
+	// AgentCatalog queries the AI Agent services visible to one caller.
+	AgentCatalog = agent.AgentCatalog
+	// AgentCatalogFunc adapts a function to AgentCatalog.
+	AgentCatalogFunc = agent.AgentCatalogFunc
+	// AgentCatalogService is one AI Agent service returned by the catalog.
+	AgentCatalogService = agent.AgentCatalogService
+	// AgentCatalogResponse is one namespace-scoped Agent catalog snapshot.
+	AgentCatalogResponse = agent.AgentCatalogResponse
+	// AgentCandidate is one immutable candidate stored for a coordinator run.
+	AgentCandidate = agent.AgentCandidate
+	// AgentSkillSummary is the bounded Skill information exposed to the model.
+	AgentSkillSummary = agent.AgentSkillSummary
+	// AgentInvocationRequest describes one selected remote Agent call.
+	AgentInvocationRequest = agent.AgentInvocationRequest
+	// AgentInvocationResult is the bounded result of one remote Agent call.
+	AgentInvocationResult = agent.AgentInvocationResult
+	// AgentInvoker invokes one selected candidate.
+	AgentInvoker = agent.AgentInvoker
+	// CatalogContextProvider attaches per-call catalog credentials.
+	CatalogContextProvider = agent.CatalogContextProvider
+	// A2AClientOptionsFactory creates client options for one selected candidate.
+	A2AClientOptionsFactory = agent.A2AClientOptionsFactory
+	// A2ARequestOptionsFactory creates request options for one selected candidate.
+	A2ARequestOptionsFactory = agent.A2ARequestOptionsFactory
+	// StaticAgent identifies one statically configured fallback Agent.
+	StaticAgent = agent.StaticAgent
+	// StaticFallback returns a fallback Agent when the catalog is unavailable.
+	StaticFallback = agent.StaticFallback
+	// StaticTargetMatcher reports whether a static target already matched.
+	StaticTargetMatcher = agent.StaticTargetMatcher
+	// ChainContext describes one trusted A2A Agent delegation chain.
+	ChainContext = agent.ChainContext
+	// ChainMiddlewareOptions configures trusted delegation-chain propagation.
+	ChainMiddlewareOptions = adapterserver.ChainMiddlewareOptions
 )
 
 var (
@@ -111,6 +155,17 @@ const (
 	SkillModePublished = config.SkillModePublished
 	// SkillModeMounted installs Skills mounted on the Agent service.
 	SkillModeMounted = config.SkillModeMounted
+
+	// DiscoverAgentsToolName is the model-visible catalog search tool name.
+	DiscoverAgentsToolName = agent.DiscoverAgentsToolName
+	// InvokeAgentToolName is the model-visible selected Agent invocation tool name.
+	InvokeAgentToolName = agent.InvokeAgentToolName
+	// ChainIDHeader carries the stable delegation-chain identifier.
+	ChainIDHeader = agent.ChainIDHeader
+	// ChainHopCountHeader carries the number of remote Agent calls already made.
+	ChainHopCountHeader = agent.ChainHopCountHeader
+	// ChainMaxHopsHeader carries the most restrictive hop limit seen so far.
+	ChainMaxHopsHeader = agent.ChainMaxHopsHeader
 )
 
 // New creates an adapter runtime.
@@ -230,6 +285,56 @@ func WithMetadataRegistrar(registrar MetadataRegistrar) Option {
 // WithConsumerAPI injects a custom instance lister.
 func WithConsumerAPI(consumerAPI InstanceLister) Option {
 	return agent.WithConsumerAPI(consumerAPI)
+}
+
+// WithAgentCatalog injects the dynamic AI Agent catalog implementation.
+func WithAgentCatalog(catalog AgentCatalog) Option {
+	return agent.WithAgentCatalog(catalog)
+}
+
+// WithAutoDiscoveryCatalog overrides the Runtime Agent catalog.
+func WithAutoDiscoveryCatalog(catalog AgentCatalog) AutoDiscoveryOption {
+	return agent.WithAutoDiscoveryCatalog(catalog)
+}
+
+// WithAutoDiscoveryInvoker overrides the selected Agent invoker.
+func WithAutoDiscoveryInvoker(invoker AgentInvoker) AutoDiscoveryOption {
+	return agent.WithAutoDiscoveryInvoker(invoker)
+}
+
+// WithCatalogContext attaches per-call catalog credentials.
+func WithCatalogContext(provider CatalogContextProvider) AutoDiscoveryOption {
+	return agent.WithCatalogContext(provider)
+}
+
+// WithA2AClientOptions creates A2A client options for each selected candidate.
+func WithA2AClientOptions(factory A2AClientOptionsFactory) AutoDiscoveryOption {
+	return agent.WithA2AClientOptions(factory)
+}
+
+// WithA2ARequestOptions creates A2A request options for each selected candidate.
+func WithA2ARequestOptions(factory A2ARequestOptionsFactory) AutoDiscoveryOption {
+	return agent.WithA2ARequestOptions(factory)
+}
+
+// WithStaticFallback supplies a fallback Agent for an unavailable catalog.
+func WithStaticFallback(fallback StaticFallback) AutoDiscoveryOption {
+	return agent.WithStaticFallback(fallback)
+}
+
+// WithStaticTargetMatcher hides discovery tools when a static target already matched.
+func WithStaticTargetMatcher(matcher StaticTargetMatcher) AutoDiscoveryOption {
+	return agent.WithStaticTargetMatcher(matcher)
+}
+
+// WithAutoDiscoveryProtocolBinding selects one A2A protocol binding for candidates.
+func WithAutoDiscoveryProtocolBinding(binding string) AutoDiscoveryOption {
+	return agent.WithAutoDiscoveryProtocolBinding(binding)
+}
+
+// WithA2AChainContext installs trusted delegation-chain middleware on an A2A server.
+func WithA2AChainContext(options ChainMiddlewareOptions) a2aserver.Option {
+	return adapterserver.WithChainContext(options)
 }
 
 // WithDescription sets the generated AgentCard description.

@@ -201,6 +201,93 @@ remoteAgent, err := runtime.NewRemoteAgent(ctx, "tenant-a",
 `trpc.group/trpc-go/trpc-a2a-go/v2/client`。尚未发布的适配层 API 将直接传入
 可变 options 的方式调整为工厂，默认不传 options 的调用方式保持一致。
 
+## 动态发现 Agent
+
+`Runtime.NewAutoDiscovery` 创建 `discover_agents` 和 `invoke_agent` 两个工具。
+自动发现默认关闭，因此设置 `autoDiscovery.enabled` 前返回的工具列表为空。
+
+```yaml
+autoDiscovery:
+  enabled: false
+  namespaces: []  # 空列表使用当前 Agent 的 namespace
+  maxCandidates: 10
+  maxHops: 3
+```
+
+Go 首版只接受空命名空间列表或当前命名空间。`maxCandidates` 范围为
+`1..10`，`maxHops` 范围为 `1..5`。
+
+```go
+cfg.AutoDiscovery.Enabled = true
+runtime, err := polarisagent.New(
+	polarisagent.WithConfig(cfg),
+	polarisagent.WithSDKContext(sdkContext),
+)
+if err != nil {
+	return err
+}
+if err := runtime.Prepare(ctx); err != nil {
+	return err
+}
+discovery, err := runtime.NewAutoDiscovery()
+if err != nil {
+	return err
+}
+coordinator := llmagent.New(
+	"coordinator",
+	llmagent.WithModel(modelInstance),
+	llmagent.WithTools(discovery.Tools()),
+	llmagent.WithToolFilter(discovery.ToolFilter()),
+	llmagent.WithAgentCallbacks(frameworkagent.NewCallbacks().RegisterBeforeAgent(discovery.BeforeAgent)),
+)
+```
+
+候选 ID 是不透明值，并限定在一次根运行内。新的搜索会使上一批 ID 失效。
+尚未发起远程调用的在途调用也会在发起前再次核对候选代次。调用时会重新核对
+选中的目录条目，只查询该服务，检查实例原始命名空间和服务名，拒绝名称不一致的 AgentCard，排除推空保护
+实例，再发送一次阻塞的 A2A 1.0 请求。
+`BeforeAgent` 在 Runner 为工具创建调用视图前初始化候选池。需要 handoff 时，
+在请求专属协调者的回调中调用 `DiscoverSubAgents` 并装入懒加载 SubAgent。
+
+`WithStaticTargetMatcher` 既隐藏两个工具，也会拒绝同一静态命中运行中的
+工具直接调用和 `DiscoverSubAgents`。默认调用器使用
+`PolarisRequestTimeout` 限制目录查询、静态回退、实例解析与 A2A 调用的总
+耗时，将单次 A2A 响应体限制为 4 MiB，并在自定义客户端选项之后强制应用
+已校验的协议绑定和租户。
+
+当前服务端目录只返回命名空间、名称、类型和 metadata。在发布契约补齐前，
+候选描述、Skills 和 `agentCardUrl` 保持为空。选中实例提供本次调用使用的
+已校验 AgentCard。
+
+真实 Polaris 目录适配放在 `polaris_agent_discovery` 构建标签后。验证期间，
+`go.mod` 将 `polaris-go` 模块固定到
+`github.com/peerless1024/polaris-go@v0.0.0-20261214093527-1144259f34aa`，即
+当前 `peerless1024/feat/list-agents` 提交。该版本暴露
+`NewAgentDiscoveryAPIByContext` 和 `model.WithAgentDiscoveryToken`，无需本机
+`go.work`。
+
+依赖模块的 `replace` 不会传递给它的使用方。下游模块启用
+`polaris_agent_discovery` 时，必须依赖包含 polarismesh/polaris-go#301 的
+`polaris-go` 版本。在 SDK 正式发布前，需要在下游模块中增加相同的 fork
+override：
+
+```go
+replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261214093527-1144259f34aa
+```
+
+`integration/downstream-consumer` 是一个独立模块，用于验证该下游 override。
+CI 会分别构建默认模式和 `polaris_agent_discovery` 模式。正式发布前需将该
+fork 固定版本替换为已发布的 SDK 版本。目录查询可通过 `WithCatalogToken`
+在运行 Context 上设置调用凭证，也可以在
+`WithCatalogContext` 回调中设置。现有 `ConsumerAPI.GetInstances`
+没有 Context。调用方凭证需要 `naming.ContextInstanceLister` 通过
+`CatalogTokenFromContext` 获取并使用本次凭证。默认 lister 使用 SDKContext
+token。目录响应带有非 Agent 条目时，SDK 返回不支持 Agent 目录。
+
+能够继续委派的接收端应安装带上游校验器的
+`server/a2a.WithChainContext`。完整用法见
+[动态发现示例](examples/a2a-auto-discovery/README.zh_CN.md)。
+
 ## Skill
 
 Skill 支持三种加载模式：

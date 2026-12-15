@@ -22,6 +22,7 @@ Options:
 By default the archive includes:
   integration/.retained/<run-id>/ logs and manifest
   integration/.logs/<run-id>.log
+  integration/.logs/<run-id>*/ per-process log and polaris directories
 Secret files such as retained env files and .cloud-state are excluded.
 EOF
 }

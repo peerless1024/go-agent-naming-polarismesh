@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -103,7 +102,7 @@ func RegisterProvider(
 			EnableRegister: true,
 			HeartBeat:      1,
 			TTL:            ttlSeconds,
-			ServiceToken:   os.Getenv("POLARIS_SERVICE_TOKEN"),
+			ServiceToken:   firstEnv("POLARIS_SERVICE_TOKEN", "POLARIS_TOKEN"),
 		},
 	)
 	if err != nil {

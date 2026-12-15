@@ -10,9 +10,14 @@
 package harness
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/polarismesh/polaris-go/api"
+	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
+	"github.com/polarismesh/polaris-go/pkg/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,4 +57,35 @@ func TestSkillPublishNotBeforeCrossesSecondBoundary(t *testing.T) {
 		require.Equal(t, time.Second, notBefore.Truncate(time.Second).Sub(now.Truncate(time.Second)))
 		require.Equal(t, 200*time.Millisecond, notBefore.Sub(notBefore.Truncate(time.Second)))
 	}
+}
+
+func TestCaseRuntimeUsesConfiguredRoot(t *testing.T) {
+	previousLogger, ok := api.GetBaseLogger().(log.DirLogger)
+	require.True(t, ok)
+	previousLogDir := previousLogger.GetLogDir()
+	t.Cleanup(func() {
+		require.NoError(t, api.SetLoggersDir(previousLogDir))
+	})
+
+	root := t.TempDir()
+	t.Setenv(caseRootEnv, root)
+	cfg := &Config{}
+
+	cfg.prepareCaseRuntime(t)
+
+	require.Equal(t, root, cfg.runtimeDir)
+	require.DirExists(t, filepath.Join(root, "log"))
+	require.DirExists(t, filepath.Join(root, "polaris", "backup"))
+	baseLogger, ok := api.GetBaseLogger().(log.DirLogger)
+	require.True(t, ok)
+	require.Equal(t, filepath.Join(root, "log", "base"), baseLogger.GetLogDir())
+
+	polarisCfg := polarisconfig.NewDefaultConfiguration([]string{"127.0.0.1:8091"})
+	cfg.configureCaseRuntime(polarisCfg)
+	require.True(t, polarisCfg.GetConsumer().GetLocalCache().IsPersistEnable())
+	require.Equal(t, filepath.Join(root, "polaris", "backup"),
+		polarisCfg.GetConsumer().GetLocalCache().GetPersistDir())
+
+	_, err := os.Stat(filepath.Join(root, "polaris", "backup"))
+	require.NoError(t, err)
 }

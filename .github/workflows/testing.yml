@@ -43,6 +43,18 @@ jobs:
       - name: Build
         run: go build ./...
 
+      - name: Build Agent discovery catalog
+        run: go build -tags=polaris_agent_discovery ./...
+
+      - name: Build Agent discovery catalog from downstream module
+        working-directory: integration/downstream-consumer
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go build -o "${RUNNER_TEMP}/downstream-consumer" .
+          go build -tags=polaris_agent_discovery \
+            -o "${RUNNER_TEMP}/downstream-consumer-agent-discovery" .
+
       - name: Run unit tests with race detector and coverage
         run: |
           go test -race -count=1 -timeout=15m \
@@ -50,8 +62,26 @@ jobs:
             -coverprofile=coverage.txt \
             ./...
 
+      - name: Run Agent discovery catalog tests with race detector
+        run: |
+          go test -race -count=1 -timeout=15m \
+            -tags=polaris_agent_discovery \
+            ./...
+
       - name: Vet
         run: go vet ./...
+
+      - name: Vet Agent discovery catalog
+        run: go vet -tags=polaris_agent_discovery ./...
+
+      - name: Compile Agent discovery integration suite
+        run: |
+          go test -run '^$' \
+            -tags=integration,polaris_agent_discovery \
+            ./integration/a2a/...
+
+      - name: Build cloud integration package
+        run: make -C integration package TARGET=linux/amd64
 
       - name: Validate example and integration scripts
         run: |
