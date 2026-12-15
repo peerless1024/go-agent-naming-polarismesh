@@ -81,7 +81,7 @@ service names differ from the run-scoped integration service names above.
   remain after verification. One `.build/client` process then runs to
   completion.
 - The Client is not registered. It discovers Agent A and calls
-  `127.0.0.1:28220/a2a`. Agent A discovers Agent B through Polaris, selects one
+  `<local-ip>:28220/a2a`. Agent A discovers Agent B through Polaris, selects one
   stable caller for each required version, and calls both B endpoints directly.
   Agent B returns to A, and A aggregates both responses before returning to the
   Client.

@@ -33,6 +33,9 @@ Keep the processes running after Pushgateway accepts both batches:
   POLARIS_SERVER=<host> \
   ./run-cloud-push.sh --keep-processes \
     --pushgateway-address http://pushgateway.example:9091
+
+Retained callers also serve POST http://127.0.0.1:18080/trigger, which replays
+one round of calls. Override the address with --trigger-addr HOST:PORT.
 EOF
     common_usage
 }

@@ -26,12 +26,12 @@
 | Service | `gan-e2e-<run-id>-a2a` |
 | 类型 | `AI_AGENT` |
 | 实例 | 1 个健康实例 |
-| 实例 host | `127.0.0.1` |
+| 实例 host | 本机访问北极星所用的 IP |
 | Registration port | `1` |
 | 实例 version | `v1.0.0` |
 | 实例 protocol | 空 |
 | Metadata | `ai-agent-name`、`ai-agent-card`、`ai-a2a-version=1.0` |
-| A2A 业务端口 | 随机 loopback 端口 |
+| A2A 业务端口 | 随机空闲端口 |
 | A2A 路径 | `/a2a` |
 
 服务在注册前通过 Console Service Writer 创建，用例结束后删除。

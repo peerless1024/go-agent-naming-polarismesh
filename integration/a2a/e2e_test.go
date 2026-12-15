@@ -43,7 +43,8 @@ func TestA2ARegistrationDiscoveryStreamingAndCancellation(t *testing.T) {
 		}
 	})
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	host := cfg.LocalHost(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -61,7 +62,7 @@ func TestA2ARegistrationDiscoveryStreamingAndCancellation(t *testing.T) {
 	providerConfig.ServiceName = service
 	providerConfig.AgentName = service
 	providerConfig.AgentVersion = "v1.0.0"
-	providerConfig.AdvertiseHost = "127.0.0.1"
+	providerConfig.AdvertiseHost = host
 	providerConfig.AdvertisePort = port
 	providerConfig.A2APath = "/a2a"
 	providerConfig.Streaming = true
@@ -90,7 +91,7 @@ func TestA2ARegistrationDiscoveryStreamingAndCancellation(t *testing.T) {
 	}
 	harness.RegisterProvider(
 		t, sdk, cfg.Namespace, service, "v1.0.0",
-		"127.0.0.1", snapshot.RegistrationPort, snapshot.TTL,
+		host, snapshot.RegistrationPort, snapshot.TTL,
 	)
 
 	consumer := api.NewConsumerAPIByContext(sdk)

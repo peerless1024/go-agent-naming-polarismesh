@@ -27,6 +27,7 @@ import (
 	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
 	"trpc.group/trpc-go/trpc-agent-go/agent"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/integration/internal/harness"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/calltrigger"
 	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 	adapternaming "trpc.group/trpc-go/trpc-agent-naming-polarismesh/naming"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
@@ -37,6 +38,7 @@ var (
 	namespace    string
 	agentService string
 	mcpService   string
+	triggerAddr  string
 	timeout      time.Duration
 )
 
@@ -52,6 +54,11 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if triggerAddr != "" {
+		if _, err := calltrigger.LoopbackHost(triggerAddr); err != nil {
+			return err
+		}
+	}
 	cfg, err := polarisconfig.LoadConfigurationByFile(configPath)
 	if err != nil {
 		return fmt.Errorf("load Polaris configuration: %w", err)
@@ -65,6 +72,25 @@ func run(ctx context.Context) error {
 	defer sdk.Destroy()
 
 	consumer := api.NewConsumerAPIByContext(sdk)
+	runner := calltrigger.NewRunner(func(ctx context.Context) error {
+		return invokeRound(ctx, consumer)
+	})
+	if _, err := runner.Replay(ctx); err != nil {
+		return err
+	}
+	log.Printf("Calls completed; SDK remains running for collection. Press Ctrl+C to stop.")
+	if triggerAddr != "" {
+		if err := calltrigger.Start(ctx, triggerAddr, runner); err != nil {
+			return err
+		}
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// invokeRound discovers both services and runs one mixed scenario round on the
+// shared Polaris SDK context.
+func invokeRound(ctx context.Context, consumer api.ConsumerAPI) error {
 	resolver := adapternaming.NewResolver(adapternaming.ResolverOptions{
 		Namespace: namespace,
 		Service:   agentService,
@@ -110,8 +136,6 @@ func run(ctx context.Context) error {
 	if err := runMCPCalls(ctx, pool); err != nil {
 		return err
 	}
-	log.Printf("Calls completed; SDK remains running for collection. Press Ctrl+C to stop.")
-	<-ctx.Done()
 	return nil
 }
 
@@ -216,5 +240,7 @@ func initFlags() {
 	flag.StringVar(&namespace, "namespace", "go-agent-naming-examples", "Polaris namespace")
 	flag.StringVar(&agentService, "agent-service", "", "Target A2A service")
 	flag.StringVar(&mcpService, "mcp-service", "", "Target MCP service")
+	flag.StringVar(&triggerAddr, "trigger-addr", "",
+		"Loopback address for POST /trigger that replays one round of calls, for example 127.0.0.1:18080")
 	flag.DurationVar(&timeout, "timeout", 15*time.Second, "Call and discovery timeout")
 }

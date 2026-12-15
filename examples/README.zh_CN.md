@@ -13,7 +13,7 @@ Agent Skill 如何组合使用，而不是用确定性桩替代 Agent。
 | [skill](./skill) | 向北极星发布 Skill；LLM Agent 安装后用 `skill_load` 加载，并通过 A2A 提供服务 | 需要 |
 | [a2a-agentcard](./a2a-agentcard) | 已注册 Agent A 调用两个不同版本的已注册 Agent B，不需要 LLM | 不需要 |
 | [a2a-auto-discovery](./a2a-auto-discovery) | LLM 协调者搜索 Agent 目录并调用选中的 A2A Agent | 需要 |
-| [monitoring](./monitoring/README.zh_CN.md) | 主调端 A2A、MCP 调用监控，支持 Pull 和 Push 两套配置 | 不需要 |
+| [monitoring](./monitoring/README.zh_CN.md) | 确定性回放或通过 LLM Agent 提问产生 A2A、MCP 调用监控；默认 Pull，可切 Push | 可选 |
 
 `a2a-agentcard` 的 Provider 默认验证北极星 AI 注册中心的 AgentCard
 多协议增强场景；显式设置 `-role agent-a|agent-b` 才进入多版本调用流程。
@@ -22,7 +22,8 @@ Agent Skill 如何组合使用，而不是用确定性桩替代 Agent。
 
 - Go 1.21 或更新版本。
 - 支持 AI Registry、MCP Service Contract 和 Skill Registry 的北极星环境。
-- `a2a`、`mcp`、`skill` 需要一个 OpenAI 兼容的模型服务。
+- `a2a`、`mcp`、`skill` 以及 monitoring 提问模式需要一个 OpenAI 兼容的模型服务；
+  monitoring 的确定性回放不需要 LLM key。
 
 常用环境变量：
 
@@ -72,7 +73,8 @@ go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
 
 ## 清理
 
-提供端示例目录都有 `cleanup.sh`，监控主调端不注册资源。
+提供端示例目录和 `examples/monitoring` 都有 `cleanup.sh`；monitoring 提问模式会注册
+`AI_AGENT` 服务，确定性回放不注册资源。
 `--dry-run` 只预览配置的远端资源范围，不写入；
 `--delete-service` 删除示例创建的服务，Skill 示例还会删除已发布 Skill；
 `--force` 跳过确认提示。

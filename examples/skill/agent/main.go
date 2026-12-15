@@ -28,6 +28,7 @@ import (
 	adapteragent "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agent"
 	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/demo"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/localip"
 )
 
 var (
@@ -69,6 +70,13 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if host == "" {
+		resolved, err := localip.LocalHost(net.JoinHostPort(server, fmt.Sprint(polarisPort)), timeout)
+		if err != nil {
+			return fmt.Errorf("detect local host: %w", err)
+		}
+		host = resolved
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -183,7 +191,8 @@ func initFlags() {
 	flag.StringVar(&skillVersion, "skill-version", "1.0.0", "Skill version")
 	defaultSkillCache := filepath.Join(os.TempDir(), "trpc-agent-naming-polarismesh-skill-cache")
 	flag.StringVar(&skillCache, "skill-cache", defaultSkillCache, "Skill installation directory")
-	flag.StringVar(&host, "host", "127.0.0.1", "Listen and advertise host")
+	flag.StringVar(&host, "host", "",
+		"Listen and advertise host; defaults to the local IP that reaches the Polaris server")
 	flag.IntVar(&port, "port", 18193, "A2A listen port; 0 chooses a free port")
 	flag.IntVar(&registrationPort, "registration-port", 1, "Polaris registration port")
 	flag.StringVar(&modelName, "model", envOrDefault("MODEL_NAME", "deepseek-chat"), "Model name")

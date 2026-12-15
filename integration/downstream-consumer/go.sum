@@ -104,8 +104,8 @@ github.com/panjf2000/ants/v2 v2.10.0 h1:zhRg1pQUtkyRiOFo2Sbqwjp0GfBNo9cUY2/Grpx1
 github.com/panjf2000/ants/v2 v2.10.0/go.mod h1:7ZxyxsqE4vvW0M7LSD8aI3cKwgFhBHbxnlN8mDqHa1I=
 github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7 h1:r2wAgfaAl9lRfB1XrmmPk9lROinIxdWVf17dPdXJSgE=
 github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7/go.mod h1:syEibFDtCT4MqE6gbgXnCMsOOY7CMAajlnDIs4mZtDY=
-github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537 h1:b44VYHNPmh4DmYthTvnJvERmL7br8xrFhzuKEUrfKnM=
-github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537/go.mod h1:99CiMuw358i5qqoQ5pRGe8JBRRsf45oUBfTRgHnWn2Q=
+github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3 h1:8M5xS9WqUi0tWKvCzDca/qPb2otYdDQQTbHbqi8FBIY=
+github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3/go.mod h1:99CiMuw358i5qqoQ5pRGe8JBRRsf45oUBfTRgHnWn2Q=
 github.com/pierrec/lz4/v4 v4.1.21 h1:yOVMLb6qSIDP67pl/5F7RepeKYu/VmTyEXvuMI5d9mQ=
 github.com/pierrec/lz4/v4 v4.1.21/go.mod h1:gZWDp/Ze/IJXGXf23ltt2EXimqmTUXEy0GFuRQyBid4=
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=

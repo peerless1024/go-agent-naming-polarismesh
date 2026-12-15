@@ -47,8 +47,8 @@ go run ./examples/a2a/client -interactive
 ```
 
 The provider creates the AI_AGENT service automatically through the Console
-service writer. It listens on `127.0.0.1:18191` and advertises the A2A path
-`/a2a` in the AgentCard.
+service writer. It listens on port `18191` of the local IP that reaches
+Polaris and advertises the A2A path `/a2a` in the AgentCard.
 
 ## What Polaris Adds
 

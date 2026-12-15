@@ -24,7 +24,8 @@ NAMESPACE="${NAMESPACE:-go-agent-naming-examples}"
 RUN_ID="${RUN_ID:-}"
 AGENT_SERVICE="${AGENT_SERVICE:-}"
 MCP_SERVICE="${MCP_SERVICE:-}"
-HOST="${HOST:-127.0.0.1}"
+HOST="${HOST:-}"
+TRIGGER_ADDR="${TRIGGER_ADDR:-}"
 CALL_TIMEOUT="${CALL_TIMEOUT:-15s}"
 METRICS_PORT="${METRICS_PORT:-28081}"
 METRICS_INTERVAL="${METRICS_INTERVAL:-15s}"
@@ -248,6 +249,14 @@ parse_common_args() {
                 KEEP_PROCESSES=true
                 shift
                 ;;
+            --trigger-addr)
+                TRIGGER_ADDR="${2:-}"
+                shift 2
+                ;;
+            --trigger-addr=*)
+                TRIGGER_ADDR="${1#*=}"
+                shift
+                ;;
             --keep-pushgateway)
                 # Compatibility with older monitoring bundles.
                 shift
@@ -265,6 +274,9 @@ parse_common_args() {
                 ;;
         esac
     done
+    if [[ "${KEEP_PROCESSES}" == "true" && -z "${TRIGGER_ADDR}" ]]; then
+        TRIGGER_ADDR="127.0.0.1:18080"
+    fi
 }
 
 validate_common() {
@@ -294,7 +306,17 @@ validate_common() {
     ((METRICS_PORT > 0 && METRICS_PORT <= 65535)) ||
         die "metrics port is out of range: ${METRICS_PORT}"
     [[ -n "${NAMESPACE}" ]] || die "namespace must not be empty"
-    [[ -n "${HOST}" ]] || die "host must not be empty"
+    if [[ -n "${TRIGGER_ADDR}" ]]; then
+        [[ "${TRIGGER_ADDR}" == *:* ]] ||
+            die "trigger address must be HOST:PORT: ${TRIGGER_ADDR}"
+        local trigger_host="${TRIGGER_ADDR%:*}"
+        trigger_host="${trigger_host#[}"
+        trigger_host="${trigger_host%]}"
+        if [[ "${trigger_host}" != "localhost" && "${trigger_host}" != "::1" &&
+            "${trigger_host}" != 127.* ]]; then
+            die "--trigger-addr must bind a loopback host, got: ${TRIGGER_ADDR}"
+        fi
+    fi
     [[ "${SCENARIO}" == "success" || "${SCENARIO}" == "mixed" ]] ||
         die "scenario must be success or mixed"
 
@@ -387,6 +409,7 @@ write_state() {
         printf 'PUSHGATEWAY_ADDRESS=%q\n' "${PUSHGATEWAY_ADDRESS}"
         printf 'KEEP_REMOTE=%q\n' "${KEEP_REMOTE}"
         printf 'KEEP_PROCESSES=%q\n' "${KEEP_PROCESSES}"
+        printf 'TRIGGER_ADDR=%q\n' "${TRIGGER_ADDR}"
     } > "${STATE_FILE}.tmp" && mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
 }
 
@@ -691,8 +714,12 @@ start_providers() {
     local mcp_log="${RUN_DIR}/mcp-server.log"
     local agent_pid mcp_pid
     local debug_args=()
+    local host_args=()
     if [[ "${DEBUG}" == "true" ]]; then
         debug_args=(-debug)
+    fi
+    if [[ -n "${HOST}" ]]; then
+        host_args=(-host "${HOST}")
     fi
 
     start_process agent "${agent_log}" \
@@ -703,7 +730,7 @@ start_providers() {
         -role agent-b \
         -service "${AGENT_SERVICE}" \
         -version v1.0.0 \
-        -host "${HOST}" \
+        ${host_args[@]+"${host_args[@]}"} \
         -port 0 \
         -registration-port 1 \
         -timeout "${CALL_TIMEOUT}" \
@@ -719,7 +746,7 @@ start_providers() {
         -console-port "${POLARIS_HTTP_PORT}" \
         -namespace "${NAMESPACE}" \
         -service "${MCP_SERVICE}" \
-        -host "${HOST}" \
+        ${host_args[@]+"${host_args[@]}"} \
         -port 0 \
         -timeout "${CALL_TIMEOUT}" \
         ${debug_args[@]+"${debug_args[@]}"}
@@ -785,16 +812,25 @@ start_caller() {
     fi
     local caller_log="${RUN_DIR}/monitoring-caller.log"
     local caller_pid
+    local trigger_args=()
+    if [[ -n "${TRIGGER_ADDR}" ]]; then
+        trigger_args=(-trigger-addr "${TRIGGER_ADDR}")
+    fi
     start_process caller "${caller_log}" \
         "${CALLER_BIN}" \
         -config "${CONFIG_FILE}" \
         -namespace "${NAMESPACE}" \
         -agent-service "${AGENT_SERVICE}" \
         -mcp-service "${MCP_SERVICE}" \
+        ${trigger_args[@]+"${trigger_args[@]}"} \
         -timeout "${CALL_TIMEOUT}"
     caller_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
     wait_for_log caller "${caller_pid}" "${caller_log}" "Calls completed" ||
         die "monitoring caller failed before completing calls"
+    if [[ -n "${TRIGGER_ADDR}" ]]; then
+        wait_for_log caller "${caller_pid}" "${caller_log}" "Trigger ready" ||
+            die "monitoring caller trigger failed to start"
+    fi
 }
 
 metric_value() {
@@ -1201,7 +1237,7 @@ Common options:
   --run-id ID                 Run ID used in service names and logs
   --agent-service NAME        Agent service name
   --mcp-service NAME          MCP service name
-  --host IP                   Provider listen and advertise host
+  --host IP                   Provider listen and advertise host (default: local IP that reaches Polaris)
   --timeout DURATION          Discovery and call timeout
   --metrics-port PORT         Pull metrics port
   --metrics-interval DURATION Metrics collection interval
@@ -1211,7 +1247,9 @@ Common options:
   --log-dir DIR               Log directory
   --bin-dir DIR               Directory containing packaged binaries
   --keep-remote               Keep the services created by this run
-  --keep-processes            Keep Push processes running and retain their services
+  --keep-processes            Keep processes running and retain their services
+  --trigger-addr HOST:PORT    Loopback POST /trigger address for the caller
+                              (default with --keep-processes: 127.0.0.1:18080)
   --debug                     Enable provider debug logs
 
 Tokens are optional because Polaris authentication is disabled by default.

@@ -28,7 +28,8 @@ import (
 	adapteragent "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agent"
 	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/demo"
-	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/mcp/internal/polaristoolset"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/polaristoolset"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/localip"
 	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 )
@@ -73,6 +74,13 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if host == "" {
+		resolved, err := localip.LocalHost(net.JoinHostPort(server, fmt.Sprint(polarisPort)), timeout)
+		if err != nil {
+			return fmt.Errorf("detect local host: %w", err)
+		}
+		host = resolved
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -205,7 +213,8 @@ func initFlags() {
 	flag.StringVar(&mcpServerVersion, "mcp-server-version", "1.0.0", "MCP server version")
 	flag.StringVar(&transport, "transport", string(adaptermcp.TransportStreamableHTTP), "MCP transport")
 	flag.StringVar(&mcpPath, "mcp-path", adaptermcp.DefaultStreamableHTTPPath, "MCP endpoint path")
-	flag.StringVar(&host, "host", "127.0.0.1", "Listen and advertise host")
+	flag.StringVar(&host, "host", "",
+		"Listen and advertise host; defaults to the local IP that reaches the Polaris server")
 	flag.IntVar(&port, "port", 18192, "A2A listen port; 0 chooses a free port")
 	flag.IntVar(&registrationPort, "registration-port", 1, "Polaris registration port")
 	flag.StringVar(&modelName, "model", envOrDefault("MODEL_NAME", "deepseek-chat"), "Model name")

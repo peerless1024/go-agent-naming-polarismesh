@@ -163,7 +163,6 @@ go run ./examples/a2a-agentcard/provider \
   -server "$POLARIS_SERVER" \
   -a2a-version 1.0 \
   -card /path/to/agent-card.json \
-  -host 127.0.0.1 \
   -port 0 \
   -registration-port 1
 ```

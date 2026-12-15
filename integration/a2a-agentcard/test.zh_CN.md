@@ -77,7 +77,7 @@ Provider/Client 手工流程；它使用固定服务名，与上面的 run-scope
   角色、一个为 `agent-a` 角色；它们运行在分离会话中，验证结束后保留。随后
   执行一个 `.build/client` 进程。
 - Client 不注册到 Polaris。它发现 Agent A 并调用
-  `127.0.0.1:28220/a2a`。Agent A 通过 Polaris 发现 Agent B，为每个目标版本
+  `<本机 IP>:28220/a2a`。Agent A 通过 Polaris 发现 Agent B，为每个目标版本
   选择稳定 caller，再直接调用两个 B endpoint；B 将结果返回 A，A 聚合后再返回
   Client。
 

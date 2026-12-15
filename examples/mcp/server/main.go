@@ -25,6 +25,7 @@ import (
 	"github.com/polarismesh/polaris-go/api"
 	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/demo"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/localip"
 	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 	polarisregistry "trpc.group/trpc-go/trpc-naming-polarismesh/registry"
@@ -66,6 +67,13 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if host == "" {
+		resolved, err := localip.LocalHost(net.JoinHostPort(server, fmt.Sprint(polarisPort)), timeout)
+		if err != nil {
+			return fmt.Errorf("detect local host: %w", err)
+		}
+		host = resolved
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -215,7 +223,8 @@ func initFlags() {
 	flag.IntVar(&consolePort, "console-port", 8090, "Polaris Console HTTP port")
 	flag.StringVar(&namespace, "namespace", "go-agent-naming-examples", "Polaris namespace")
 	flag.StringVar(&serviceName, "service", "trpc.polaris.examples.mcp", "MCP service name")
-	flag.StringVar(&host, "host", "127.0.0.1", "Listen and advertise host")
+	flag.StringVar(&host, "host", "",
+		"Listen and advertise host; defaults to the local IP that reaches the Polaris server")
 	flag.IntVar(&port, "port", 18494, "MCP listen port; 0 chooses a free port")
 	flag.StringVar(&protocolVersion, "protocol-version", trpcmcp.ProtocolVersion_2025_03_26, "MCP protocol version")
 	flag.StringVar(&serverVersion, "server-version", "1.0.0", "MCP server version")

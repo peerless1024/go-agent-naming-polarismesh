@@ -26,6 +26,13 @@ POLARIS_SERVICE_TOKEN, and POLARIS_CONSOLE_TOKEN.
 Mixed failure and latency scenario:
   POLARIS_SERVER=<host> \
   ./run-local-pull.sh --scenario mixed
+
+Keep the providers and caller running, then replay calls with curl:
+  POLARIS_SERVER=<host> \
+  ./run-local-pull.sh --keep-processes
+
+  curl -sS -X POST http://127.0.0.1:18080/trigger
+  curl -fsS http://127.0.0.1:28081/metrics | grep '^upstream_rq_'
 EOF
     common_usage
 }
@@ -35,9 +42,6 @@ if [[ "${SHOW_HELP}" == "true" ]]; then
     usage
     exit 0
 fi
-
-[[ "${KEEP_PROCESSES}" != "true" ]] ||
-    die "--keep-processes is only supported by run-cloud-push.sh"
 
 validate_common
 init_run pull

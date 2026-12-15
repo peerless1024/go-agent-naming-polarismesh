@@ -14,7 +14,7 @@ Agent with a deterministic stub.
 | [skill](./skill) | Publish a Skill to Polaris; an LLM Agent installs it, loads it with `skill_load`, and serves A2A | Yes |
 | [a2a-agentcard](./a2a-agentcard) | Registered Agent A calls two live versions of registered Agent B without an LLM | No |
 | [a2a-auto-discovery](./a2a-auto-discovery) | An LLM coordinator searches the Agent catalog and invokes a selected A2A Agent | Yes |
-| [monitoring](./monitoring) | A2A and MCP call metrics on the caller, with Pull and Push configurations | No |
+| [monitoring](./monitoring) | A2A and MCP call metrics from deterministic replay or an LLM Agent answering questions with MCP tools; Pull by default, Push optional | Optional |
 
 The `a2a-agentcard` provider defaults to the Polaris AI Registry AgentCard
 multi-protocol enhancement; explicit `-role agent-a|agent-b` selects the
@@ -25,7 +25,8 @@ multi-version flow.
 - Go 1.21 or newer.
 - A Polaris deployment with AI Registry, MCP Service Contract, and Skill
   Registry support.
-- An OpenAI-compatible model endpoint for `a2a`, `mcp`, and `skill`.
+- An OpenAI-compatible model endpoint for `a2a`, `mcp`, `skill`, and the
+  monitoring question mode. Deterministic monitoring replay needs no LLM key.
 
 Common environment variables:
 
@@ -76,8 +77,9 @@ go run -tags=polaris_agent_discovery ./examples/a2a-auto-discovery/coordinator
 
 ## Cleanup
 
-Each provider example directory has a `cleanup.sh`. The monitoring caller
-does not register resources. `--dry-run` previews the configured
+Each provider example directory and `examples/monitoring` have a `cleanup.sh`.
+The monitoring question mode registers an `AI_AGENT` service, while its
+deterministic replay registers no resources. `--dry-run` previews the configured
 remote scope without writing. `--delete-service` removes the example's services
 and, for the Skill example, the published Skill. `--force` skips the
 confirmation prompt.

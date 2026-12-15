@@ -399,6 +399,10 @@ SDKContext。各自的 `Close` 最多等一秒发送已接受的样本，超时�
 小数毫秒。MCP 保持 `callee_method=tools/call` 并增加 `callee_tool`；Agent 样本使用
 `callee_instance_type=agent`，Tool 标签为空。
 
+可运行的完整示例见 [`examples/monitoring`](examples/monitoring/README.zh_CN.md)：
+提问模式配置 LLM API Key 后，通过向 Agent 提问驱动 MCP Tool 调用，同时上报两类调用监控，
+默认 Pull，可切换为 Push。
+
 Push 模式下 MCP 和 Agent 分别使用
 `/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
 携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。SDK 将 HTTP 200 或 202
@@ -468,12 +472,13 @@ golangci-lint run ./...
 | [examples/mcp](examples/mcp) | MCP metadata、Service Contract、发现和工具调用 | 需要 |
 | [examples/skill](examples/skill) | Skill 发布、安装、Repository 组装和 `skill_load` | 需要 |
 | [examples/a2a-agentcard](examples/a2a-agentcard) | 已注册 Agent A 调用两个版本的 Agent B | 不需要 |
-| [examples/monitoring](examples/monitoring/README.zh_CN.md) | A2A、MCP 主调端调用监控，支持 Pull 和 Push | 不需要 |
+| [examples/monitoring](examples/monitoring/README.zh_CN.md) | 确定性回放或通过 LLM Agent 提问产生 A2A、MCP 调用监控；默认 Pull，可切 Push | 可选 |
 
-`a2a`、`mcp`、`skill` 需要一个 OpenAI 兼容的模型服务；所有示例运行时都必须
-提供北极星地址。
-提供端示例提供支持 `--dry-run`、`--force` 和 `--delete-service` 的
-`cleanup.sh`；监控主调端不注册资源。
+`a2a`、`mcp`、`skill` 以及 monitoring 提问模式需要一个 OpenAI 兼容的模型服务；
+monitoring 的确定性回放不需要 LLM key。所有示例运行时都必须提供北极星地址。
+提供端示例和 `examples/monitoring` 提供支持 `--dry-run`、`--force` 和
+`--delete-service` 的 `cleanup.sh`；monitoring 提问模式会注册 `AI_AGENT` 服务，
+确定性回放不注册资源。
 `a2a-agentcard` Provider 默认验证北极星 AI 注册中心的 AgentCard 1.0/0.3
 多协议增强；显式设置 `-role agent-a|agent-b` 才进入多版本调用流程。
 

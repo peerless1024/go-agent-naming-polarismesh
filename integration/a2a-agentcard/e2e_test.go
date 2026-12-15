@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -235,7 +236,7 @@ func TestAgentCardMultiProtocolProvider(t *testing.T) {
 			}
 			if schema == "1.0" {
 				raw := writeMultiProtocolCardFile(
-					t, service, "1.0.0",
+					t, cfg.LocalHost(t), service, "1.0.0",
 					"Polaris AI Registry AgentCard integration fixture", "a2a-e2e",
 				)
 				cardPath := filepath.Join(t.TempDir(), "agent-card.json")
@@ -338,7 +339,7 @@ func TestAgentCardMultiProtocolProvider(t *testing.T) {
 		})
 		cardPath := filepath.Join(t.TempDir(), "agent-card.json")
 		cardJSON := writeMultiProtocolCardFile(
-			t, service, "1.0.0",
+			t, cfg.LocalHost(t), service, "1.0.0",
 			"external AgentCard A2A agent", "echo",
 		)
 		if err := os.WriteFile(cardPath, cardJSON, 0o600); err != nil {
@@ -646,26 +647,28 @@ type multiProtocolSkill struct {
 
 func writeMultiProtocolCardFile(
 	t *testing.T,
+	host string,
 	name, version, description, skillID string,
 ) []byte {
 	t.Helper()
+	base := "http://" + net.JoinHostPort(host, "8080")
 	card := map[string]any{
 		"name":        name,
 		"description": description,
 		"version":     version,
 		"supportedInterfaces": []map[string]any{
 			{
-				"url":             "http://127.0.0.1:8080/a2a/v1",
+				"url":             base + "/a2a/v1",
 				"protocolBinding": "JSONRPC",
 				"protocolVersion": "1.0",
 			},
 			{
-				"url":             "http://127.0.0.1:8080/a2a/legacy",
+				"url":             base + "/a2a/legacy",
 				"protocolBinding": "JSONRPC",
 				"protocolVersion": "0.3",
 			},
 			{
-				"url":             "http://127.0.0.1:8080/rest",
+				"url":             base + "/rest",
 				"protocolBinding": "HTTP+JSON",
 				"protocolVersion": "1.0",
 			},

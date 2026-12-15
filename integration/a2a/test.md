@@ -27,12 +27,12 @@ verified without shell orchestration.
 | Service | `gan-e2e-<run-id>-a2a` |
 | Type | `AI_AGENT` |
 | Instances | 1 healthy instance |
-| Instance host | `127.0.0.1` |
+| Instance host | Local IP that reaches Polaris |
 | Registration port | `1` |
 | Instance version | `v1.0.0` |
 | Instance protocol | Empty |
 | Metadata | `ai-agent-name`, `ai-agent-card`, `ai-a2a-version=1.0` |
-| Business A2A port | Random loopback port |
+| Business A2A port | Random free port |
 | A2A path | `/a2a` |
 
 The service is created through the Console service writer before registration

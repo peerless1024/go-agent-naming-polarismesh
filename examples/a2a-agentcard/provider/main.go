@@ -35,6 +35,7 @@ import (
 	adapteragent "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agent"
 	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/demo"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/localip"
 	adapternaming "trpc.group/trpc-go/trpc-agent-naming-polarismesh/naming"
 )
 
@@ -104,6 +105,13 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if host == "" {
+		resolved, err := localip.LocalHost(net.JoinHostPort(server, fmt.Sprint(grpcPort)), timeout)
+		if err != nil {
+			return fmt.Errorf("detect local host: %w", err)
+		}
+		host = resolved
+	}
 	if role == "" {
 		return runMultiInterfaceA2A(ctx)
 	}
@@ -309,7 +317,8 @@ func initArgs() {
 	flag.StringVar(&targetVersionsText, "target-versions", "v1.0.0,v2.0.0",
 		"Comma-separated Agent B instance versions required by Agent A")
 	flag.StringVar(&version, "version", "v1.0.0", "Agent and instance version")
-	flag.StringVar(&host, "host", "127.0.0.1", "Provider listen and advertise host")
+	flag.StringVar(&host, "host", "",
+		"Provider listen and advertise host; defaults to the local IP that reaches the Polaris server")
 	flag.IntVar(&port, "port", 28221, "Provider listen port")
 	flag.IntVar(&registrationPort, "registration-port", registrationDefault, "Polaris A2A registration port")
 	flag.DurationVar(&timeout, "timeout", 5*time.Second, "Polaris operation timeout")

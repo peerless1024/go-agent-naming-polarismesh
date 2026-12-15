@@ -352,6 +352,22 @@ command -v bash curl jq awk ps
    `--keep-processes` 使用 `nohup` 启动进程，保留 Agent 与 MCP 服务，不归档
    运行目录。Pushgateway 接收两个批次后脚本退出，后续通过 `cleanup.sh` 清理。
 
+   `--keep-processes` 同样适用于 `run-local-pull.sh`，保留的主调端会提供回环
+   触发接口：
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> \
+   ./run-local-pull.sh --keep-processes
+
+   curl -sS -X POST http://127.0.0.1:18080/trigger
+   curl -fsS http://127.0.0.1:28081/metrics | grep '^upstream_rq_'
+   ```
+
+   每次 `POST /trigger` 会在保留主调端的同一 SDK context 上重放一轮调用，下一个
+   Pull 采集窗口会多出一轮调用指标。可用 `--trigger-addr HOST:PORT` 修改地址，
+   该接口只允许绑定 loopback。`cleanup.sh --run-id <id>-pull` 用于停止保留进程并
+   删除本轮自有服务。
+
 ### 真实网关 Push 的通过条件
 
 脚本用本次运行的独立归属标记创建两个 Polaris 服务，再启动提供方和主调端。
@@ -456,9 +472,9 @@ integration/monitoring/.logs/<run-id>-<mode>/
 ## Provider 可达性
 
 Agent Provider、MCP Server 和 monitoring caller 默认运行在同一台机器，并使用
-`127.0.0.1`。当 caller 与 Provider 在同一主机时可以直接使用。
+本机访问北极星所用的 IP 监听并注册，caller 通过该地址访问 Provider。
 
-如果 caller 在另一台机器，需要指定可达的广播地址：
+如需广播其他地址（例如 caller 在另一台机器），可以显式指定：
 
 ```bash
 ./run-local-pull.sh --host <reachable-provider-ip>

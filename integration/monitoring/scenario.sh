@@ -47,8 +47,12 @@ start_scenario_providers() {
     local endpoints_log="${RUN_DIR}/scenario-endpoints.log"
     local endpoints_pid
     local debug_args=()
+    local host_args=()
     if [[ "${DEBUG}" == "true" ]]; then
         debug_args=(-debug)
+    fi
+    if [[ -n "${HOST}" ]]; then
+        host_args=(-host "${HOST}")
     fi
 
     start_process scenario-endpoints "${endpoints_log}" \
@@ -59,7 +63,7 @@ start_scenario_providers() {
         -agent-service "${AGENT_SERVICE}" \
         -mcp-service "${MCP_SERVICE}" \
         -mcp-version "${MCP_CONTRACT_VERSION}" \
-        -host "${HOST}" \
+        ${host_args[@]+"${host_args[@]}"} \
         -registration-port 1 \
         -timeout "${CALL_TIMEOUT}" \
         ${debug_args[@]+"${debug_args[@]}"}
@@ -76,16 +80,25 @@ start_scenario_providers() {
 start_scenario_caller() {
     local caller_log="${RUN_DIR}/scenario-caller.log"
     local caller_pid
+    local trigger_args=()
+    if [[ -n "${TRIGGER_ADDR}" ]]; then
+        trigger_args=(-trigger-addr "${TRIGGER_ADDR}")
+    fi
     start_process scenario-caller "${caller_log}" \
         "${SCENARIO_CALLER_BIN}" \
         -config "${CONFIG_FILE}" \
         -namespace "${NAMESPACE}" \
         -agent-service "${AGENT_SERVICE}" \
         -mcp-service "${MCP_SERVICE}" \
+        ${trigger_args[@]+"${trigger_args[@]}"} \
         -timeout "${CALL_TIMEOUT}"
     caller_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
     wait_for_log scenario-caller "${caller_pid}" "${caller_log}" "Calls completed" ||
         die "scenario caller failed before completing calls"
+    if [[ -n "${TRIGGER_ADDR}" ]]; then
+        wait_for_log scenario-caller "${caller_pid}" "${caller_log}" "Trigger ready" ||
+            die "scenario caller trigger failed to start"
+    fi
 }
 
 verify_series_counts() {

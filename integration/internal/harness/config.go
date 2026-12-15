@@ -31,6 +31,7 @@ import (
 	"github.com/polarismesh/polaris-go/api"
 	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
 	"github.com/polarismesh/polaris-go/pkg/model"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/localip"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/serviceadmin"
 )
 
@@ -131,6 +132,17 @@ func (c *Config) ConsoleAddress() string {
 // SkillAddress returns the Polaris Skill gRPC endpoint.
 func (c *Config) SkillAddress() string {
 	return fmt.Sprintf("%s:%d", c.Server, c.SkillPort)
+}
+
+// LocalHost returns the local IP that reaches the Polaris server, so fixtures
+// register a routable instance host instead of loopback.
+func (c *Config) LocalHost(t *testing.T) string {
+	t.Helper()
+	host, err := localip.LocalHost(c.DiscoverAddress(), c.RequestTimeout)
+	if err != nil {
+		t.Fatalf("detect local host for %s: %v", c.DiscoverAddress(), err)
+	}
+	return host
 }
 
 // Unique returns a service or Skill name scoped to this run.

@@ -374,6 +374,23 @@ The cloud host does not need a Go toolchain.
    and MCP services, skips the run archive, and exits after Pushgateway
    accepts both batches. Stop them later with `cleanup.sh`.
 
+   `--keep-processes` also works with `run-local-pull.sh`, and retained callers
+   serve a loopback replay endpoint:
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> \
+   ./run-local-pull.sh --keep-processes
+
+   curl -sS -X POST http://127.0.0.1:18080/trigger
+   curl -fsS http://127.0.0.1:28081/metrics | grep '^upstream_rq_'
+   ```
+
+   Each `POST /trigger` replays one round of calls on the retained caller's SDK
+   context, so the next Pull window reports one more round of call metrics. Use
+   `--trigger-addr HOST:PORT` to change the address. The endpoint binds loopback
+   only. `cleanup.sh --run-id <id>-pull` stops the retained processes and removes
+   the owned services.
+
 ### Real Gateway Push Pass Criteria
 
 The runner creates two Polaris services with a unique owner marker and starts
@@ -488,10 +505,11 @@ the processes stop. Package completed runs for transfer with:
 ## Provider Reachability
 
 The Agent provider, MCP Server, and monitoring caller run on the same machine
-and default to `127.0.0.1`. This is suitable when the caller runs on the same
-host as the providers.
+and the providers listen on and register the local IP that reaches Polaris, so
+the caller reaches them through that address.
 
-When the caller runs on another machine, set a reachable advertise host:
+To advertise a different address, for example when the caller runs on another
+machine, set it explicitly:
 
 ```bash
 ./run-local-pull.sh --host <reachable-provider-ip>

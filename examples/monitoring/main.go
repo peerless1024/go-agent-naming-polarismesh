@@ -7,39 +7,89 @@
  * trpc-agent-naming-polarismesh is licensed under the Apache License Version 2.0.
  */
 
-// Package main calls an A2A agent and two MCP tools with Polaris reporting enabled.
+// Package main reports A2A Agent and MCP call monitoring data. It can replay a
+// deterministic round of calls, or run a question-driven LLM Agent with MCP
+// tools discovered through Polaris.
 package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/polarismesh/polaris-go/api"
 	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
 	polarisprom "github.com/polarismesh/polaris-go/plugin/metrics/prometheus"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/examples/internal/demo"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/calltrigger"
 	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 	adapternaming "trpc.group/trpc-go/trpc-agent-naming-polarismesh/naming"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
 )
 
+const defaultQuestion = "What is the weather in Shenzhen? Also calculate 19 + 23 with the available tools."
+
 type options struct {
 	configPath, namespace, agentService, mcpService string
+	triggerAddr, chatAddr                           string
+	reportMode                                      string
+	server                                          string
+	polarisPort, consolePort, metricsPort           int
+	pushgatewayAddress                              string
+	apiKey, baseURL, model                          string
+	question                                        string
+	interactive                                     bool
+	stream                                          bool
+	host                                            string
+	port, registrationPort                          int
+	version                                         string
 	timeout                                         time.Duration
 }
 
 func main() {
 	var opts options
-	flag.StringVar(&opts.configPath, "config", "examples/monitoring/pull.yaml", "Polaris SDK configuration")
+	flag.StringVar(&opts.configPath, "config", "", "Polaris SDK YAML configuration; overrides -mode when set")
 	flag.StringVar(&opts.namespace, "namespace", "go-agent-naming-examples", "Polaris namespace")
 	flag.StringVar(&opts.agentService, "agent-service", "trpc.polaris.examples.monitoring.agent", "Target A2A service")
 	flag.StringVar(&opts.mcpService, "mcp-service", "trpc.polaris.examples.monitoring.mcp", "Target MCP service")
+	flag.StringVar(&opts.triggerAddr, "trigger-addr", "",
+		"Loopback address for POST /trigger that replays one round of calls, for example 127.0.0.1:18080")
 	flag.DurationVar(&opts.timeout, "timeout", 15*time.Second, "Call and discovery timeout")
+
+	flag.StringVar(&opts.reportMode, "mode", "pull", "Monitoring report mode: pull or push")
+	flag.StringVar(&opts.server, "server", os.Getenv("POLARIS_SERVER"),
+		"Polaris host or IP for the built-in SDK configuration")
+	flag.IntVar(&opts.polarisPort, "polaris-port", envInt("POLARIS_GRPC_PORT", 8091),
+		"Polaris Discovery gRPC port")
+	flag.IntVar(&opts.consolePort, "console-port", envInt("POLARIS_HTTP_PORT", 8090),
+		"Polaris Console HTTP port")
+	flag.IntVar(&opts.metricsPort, "metrics-port", 28081, "Local Pull metrics port in pull mode")
+	flag.StringVar(&opts.pushgatewayAddress, "pushgateway-address", os.Getenv("POLARIS_PUSHGATEWAY_ADDRESS"),
+		"Pushgateway origin used by push mode")
+
+	flag.StringVar(&opts.apiKey, "api-key", os.Getenv("OPENAI_API_KEY"),
+		"LLM API key for question mode")
+	flag.StringVar(&opts.baseURL, "base-url", os.Getenv("OPENAI_BASE_URL"),
+		"OpenAI-compatible LLM base URL for question mode")
+	flag.StringVar(&opts.model, "model", envOrDefault("MODEL_NAME", "deepseek-chat"),
+		"LLM model name for question mode")
+	flag.StringVar(&opts.question, "question", "",
+		"Ask one question through the LLM Agent (enables question mode)")
+	flag.BoolVar(&opts.interactive, "interactive", false,
+		"Read questions from stdin in question mode")
+	flag.StringVar(&opts.chatAddr, "chat-addr", "",
+		"Loopback address for POST /chat in question mode, for example 127.0.0.1:18081")
+	flag.BoolVar(&opts.stream, "stream", false, "Use A2A streaming calls for questions")
+	flag.StringVar(&opts.host, "host", "",
+		"Question-mode Agent listen and advertise host; defaults to the local IP that reaches Polaris")
+	flag.IntVar(&opts.port, "port", 0, "Question-mode Agent listen port; 0 chooses a free port")
+	flag.IntVar(&opts.registrationPort, "registration-port", 1,
+		"Question-mode Agent Polaris registration port")
+	flag.StringVar(&opts.version, "version", "v1.0.0", "Question-mode Agent instance version")
 	flag.Parse()
 
 	demo.ConfigureLogging(false)
@@ -52,45 +102,54 @@ func main() {
 }
 
 func run(ctx context.Context, opts options) error {
-	cfg, err := polarisconfig.LoadConfigurationByFile(opts.configPath)
-	if err != nil {
-		return fmt.Errorf("load Polaris configuration: %w", err)
-	}
-	reporter := cfg.GetGlobal().GetStatReporter()
-	prom, ok := reporter.GetPluginConfig(polarisprom.PluginName).(*polarisprom.Config)
-	if !reporter.IsEnable() || !ok {
-		return errors.New("enable global.statReporter with the prometheus plugin")
-	}
-	if prom.ReportVersion != 2 {
-		return errors.New("set the prometheus reportVersion to 2")
-	}
-	switch prom.Type {
-	case "pull":
-		log.Printf("Pull v2: scrape http://%s:%s/metrics after the first %s collection interval; upstream_rq_timeout is total duration",
-			prom.IP, prom.PortStr, prom.Interval)
-	case "push":
-		if prom.Address == "" {
-			return errors.New("set POLARIS_PUSHGATEWAY_ADDRESS to the Pushgateway origin")
+	for _, addr := range []string{opts.triggerAddr, opts.chatAddr} {
+		if addr == "" {
+			continue
 		}
-	default:
-		return fmt.Errorf("unsupported monitoring mode %q", prom.Type)
+		if _, err := calltrigger.LoopbackHost(addr); err != nil {
+			return err
+		}
 	}
-	cfg.GetGlobal().GetAPI().SetTimeout(opts.timeout)
-	cfg.GetConsumer().GetLocalCache().SetPersistEnable(false)
+	cfg, prom, err := loadSDKConfig(opts)
+	if err != nil {
+		return err
+	}
+	if err := validateReporter(prom); err != nil {
+		return err
+	}
+	logPullTarget(prom)
+	if isChatMode(opts) {
+		return runChat(ctx, opts, cfg, prom)
+	}
+	return runDeterministic(ctx, opts, cfg, prom)
+}
+
+func runDeterministic(
+	ctx context.Context,
+	opts options,
+	cfg polarisconfig.Configuration,
+	prom *polarisprom.Config,
+) error {
 	sdk, err := api.InitContextByConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("create Polaris SDK: %w", err)
 	}
 	defer sdk.Destroy()
-	if prom.Type == "push" {
-		log.Printf("Push v2: check MCP and Agent PUTs under /metrics/job/polaris-client/callee_instance_type/{mcp,agent}; SDK context=%s",
-			sdk.GetValueContext().GetClientId())
-	}
+	logPushContext(sdk, prom)
 
-	if err := invoke(ctx, opts, api.NewConsumerAPIByContext(sdk)); err != nil {
+	consumer := api.NewConsumerAPIByContext(sdk)
+	runner := calltrigger.NewRunner(func(ctx context.Context) error {
+		return invoke(ctx, opts, consumer)
+	})
+	if _, err := runner.Replay(ctx); err != nil {
 		return err
 	}
 	log.Printf("Calls completed; SDK remains running for collection. Press Ctrl+C to stop.")
+	if opts.triggerAddr != "" {
+		if err := calltrigger.Start(ctx, opts.triggerAddr, runner); err != nil {
+			return err
+		}
+	}
 	<-ctx.Done()
 	return nil
 }
@@ -152,4 +211,31 @@ func invoke(ctx context.Context, opts options, consumer api.ConsumerAPI) error {
 		log.Printf("MCP tool %s: OK", tool.Name)
 	}
 	return nil
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func intPointer(value int) *int {
+	return &value
+}
+
+func floatPointer(value float64) *float64 {
+	return &value
 }

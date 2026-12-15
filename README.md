@@ -458,6 +458,11 @@ duration. Durations use decimal milliseconds. MCP keeps
 `callee_method=tools/call` and adds `callee_tool`; Agent samples use
 `callee_instance_type=agent` with an empty Tool label.
 
+See [`examples/monitoring`](examples/monitoring/README.md) for a runnable
+sample: question mode configures an LLM API key, asks an Agent questions that
+drive MCP tool calls, and reports both call types with Pull by default or Push
+when selected.
+
 In `push` mode, MCP and Agent use separate
 `/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
 batch carries the v2 version, SDK context ID, batch ID, and UTC completion minute
@@ -540,12 +545,15 @@ a real Agent Runner, and a real Polaris AI Registry.
 | [examples/mcp](examples/mcp) | MCP metadata, Service Contract, discovery, and tool calls | Yes |
 | [examples/skill](examples/skill) | Skill publish, install, repository assembly, and `skill_load` | Yes |
 | [examples/a2a-agentcard](examples/a2a-agentcard) | Registered Agent A calls two versioned Agent B instances | No |
-| [examples/monitoring](examples/monitoring) | A2A and MCP client call metrics using Pull or Push | No |
+| [examples/monitoring](examples/monitoring) | A2A and MCP call metrics from deterministic replay or an LLM Agent answering questions with MCP tools; Pull by default, Push optional | Optional |
 
-The A2A, MCP, and Skill examples require an OpenAI-compatible model endpoint.
+The A2A, MCP, and Skill examples, and the monitoring question mode, require an
+OpenAI-compatible model endpoint. Deterministic monitoring replay needs no LLM
+key.
 Every example requires a Polaris host at runtime.
-Provider examples have a `cleanup.sh` with `--dry-run`, `--force`, and
-`--delete-service` support. The monitoring caller does not register resources.
+Provider examples and `examples/monitoring` have a `cleanup.sh` with `--dry-run`,
+`--force`, and `--delete-service` support. The monitoring question mode
+registers an `AI_AGENT` service; deterministic replay registers no resources.
 The `a2a-agentcard` provider defaults to the Polaris AI Registry AgentCard
 1.0/0.3 multi-protocol enhancement; explicit `-role agent-a|agent-b` selects
 the multi-version flow.

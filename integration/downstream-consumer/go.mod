@@ -71,4 +71,4 @@ replace trpc.group/trpc-go/trpc-agent-naming-polarismesh => ../..
 
 replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7
 
-replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537
+replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3

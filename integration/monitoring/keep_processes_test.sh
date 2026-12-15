@@ -42,11 +42,49 @@ kill "${retained_pid}"
 wait "${retained_pid}" 2>/dev/null || true
 retained_pid=""
 
-if bash "${script_dir}/run-local-pull.sh" --keep-processes \
-    > "${scratch}/pull.log" 2>&1; then
-    echo "run-local-pull.sh accepted --keep-processes" >&2
+parse_common_args --keep-processes
+[[ "${KEEP_PROCESSES}" == "true" && "${TRIGGER_ADDR}" == "127.0.0.1:18080" ]]
+KEEP_PROCESSES=false
+TRIGGER_ADDR=""
+parse_common_args --keep-processes --trigger-addr 127.0.0.1:19000
+[[ "${TRIGGER_ADDR}" == "127.0.0.1:19000" ]]
+
+if (POLARIS_SERVER=unused.test; TRIGGER_ADDR=0.0.0.0:18080; validate_common) \
+    > "${scratch}/trigger.log" 2>&1; then
+    echo "validate_common accepted a non-loopback trigger address" >&2
     exit 1
 fi
-grep -Fq -- "--keep-processes is only supported by run-cloud-push.sh" "${scratch}/pull.log"
+grep -Fq -- "--trigger-addr must bind a loopback host" "${scratch}/trigger.log"
 
-echo "[OK] retained Push processes and Pull rejection verified"
+bash "${script_dir}/run-local-pull.sh" --help > "${scratch}/pull-help.log" 2>&1
+grep -Fq -- "--keep-processes" "${scratch}/pull-help.log"
+grep -Fq -- "--trigger-addr" "${scratch}/pull-help.log"
+
+stub_caller="${scratch}/stub-caller"
+printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    "printf '%s\\n' \"\$@\" > '${scratch}/caller-args.txt'" \
+    'echo "Calls completed; SDK remains running for collection. Press Ctrl+C to stop."' \
+    'echo "Trigger ready: curl -X POST http://127.0.0.1:18080/trigger replays one round of calls"' \
+    'sleep 30' > "${stub_caller}"
+chmod +x "${stub_caller}"
+
+RUN_DIR="${scratch}/caller-run"
+mkdir -p "${RUN_DIR}"
+PROCESS_FILE="${RUN_DIR}/processes.tsv"
+PROCESS_PIDS=()
+PROCESS_ROLES=()
+PROCESS_LOGS=()
+PROCESS_STARTS=()
+PROCESS_COMMANDS=()
+KEEP_PROCESSES=true
+TRIGGER_ADDR=127.0.0.1:18080
+CALLER_BIN="${stub_caller}"
+start_caller
+caller_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
+grep -Fq -- "-trigger-addr" "${scratch}/caller-args.txt"
+grep -Fxq -- "127.0.0.1:18080" "${scratch}/caller-args.txt"
+kill "${caller_pid}" 2>/dev/null || true
+wait "${caller_pid}" 2>/dev/null || true
+
+echo "[OK] retained processes and trigger endpoint wiring verified"

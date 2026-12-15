@@ -57,7 +57,8 @@ func TestPublishedSkillInstallAndModelInjection(t *testing.T) {
 		}
 	})
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	host := cfg.LocalHost(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestPublishedSkillInstallAndModelInjection(t *testing.T) {
 	cfgProvider.ServiceName = service
 	cfgProvider.AgentName = service
 	cfgProvider.AgentVersion = "v1.0.0"
-	cfgProvider.AdvertiseHost = "127.0.0.1"
+	cfgProvider.AdvertiseHost = host
 	cfgProvider.AdvertisePort = port
 	cfgProvider.A2APath = "/a2a"
 	cfgProvider.Streaming = true
@@ -119,7 +120,7 @@ func TestPublishedSkillInstallAndModelInjection(t *testing.T) {
 	}
 	harness.RegisterProvider(
 		t, sdk, cfg.Namespace, service, "v1.0.0",
-		"127.0.0.1", snapshot.RegistrationPort, snapshot.TTL,
+		host, snapshot.RegistrationPort, snapshot.TTL,
 	)
 	consumer := api.NewConsumerAPIByContext(sdk)
 	var instance model.Instance

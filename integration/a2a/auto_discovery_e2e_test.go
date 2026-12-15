@@ -258,7 +258,8 @@ func startAutoDiscoveryProvider(
 			t.Logf("delete service %s: %v", service, err)
 		}
 	})
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	host := cfg.LocalHost(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	port := listener.Addr().(*net.TCPAddr).Port
@@ -268,7 +269,7 @@ func startAutoDiscoveryProvider(
 	providerConfig.ServiceName = service
 	providerConfig.AgentName = service
 	providerConfig.AgentVersion = "v1.0.0"
-	providerConfig.AdvertiseHost = "127.0.0.1"
+	providerConfig.AdvertiseHost = host
 	providerConfig.AdvertisePort = port
 	providerConfig.A2APath = "/a2a"
 	providerConfig.Streaming = true
@@ -289,7 +290,7 @@ func startAutoDiscoveryProvider(
 	require.NoError(t, err)
 	harness.RegisterProvider(
 		t, sdk, cfg.Namespace, service, "v1.0.0",
-		"127.0.0.1", snapshot.RegistrationPort, snapshot.TTL,
+		host, snapshot.RegistrationPort, snapshot.TTL,
 	)
 	return &autoDiscoveryProvider{service: service, echo: echo}
 }

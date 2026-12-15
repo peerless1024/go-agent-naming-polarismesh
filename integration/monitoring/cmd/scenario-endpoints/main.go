@@ -42,6 +42,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 	adapteragent "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agent"
 	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/localip"
 	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 	trpcregistry "trpc.group/trpc-go/trpc-go/naming/registry"
 	trpcmcp "trpc.group/trpc-go/trpc-mcp-go"
@@ -81,6 +82,13 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if host == "" {
+		resolved, err := localip.LocalHost(net.JoinHostPort(server, fmt.Sprint(polarisPort)), timeout)
+		if err != nil {
+			return fmt.Errorf("detect local host: %w", err)
+		}
+		host = resolved
+	}
 	sdk, err := newSDK()
 	if err != nil {
 		return err
@@ -477,7 +485,8 @@ func initFlags() {
 	flag.StringVar(&agentService, "agent-service", "", "Agent service name")
 	flag.StringVar(&mcpService, "mcp-service", "", "MCP service name")
 	flag.StringVar(&mcpVersion, "mcp-version", "1.0.0", "MCP server and Service Contract version")
-	flag.StringVar(&host, "host", "127.0.0.1", "Listen and advertise host")
+	flag.StringVar(&host, "host", "",
+		"Listen and advertise host; defaults to the local IP that reaches the Polaris server")
 	flag.IntVar(&registrationPort, "registration-port", 1, "Polaris A2A registration port")
 	flag.DurationVar(&timeout, "timeout", 15*time.Second, "Polaris and call timeout")
 	flag.BoolVar(&debug, "debug", false, "Enable Polaris debug logs")

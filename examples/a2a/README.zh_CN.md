@@ -46,7 +46,7 @@ go run ./examples/a2a/client -interactive
 ```
 
 Provider 会通过 Console Service Writer 自动创建 AI_AGENT 服务，监听
-`127.0.0.1:18191`，并在 AgentCard 中公布 `/a2a`。
+本机访问北极星所用 IP 的 `18191` 端口，并在 AgentCard 中公布 `/a2a`。
 
 ## 北极星提供什么
 

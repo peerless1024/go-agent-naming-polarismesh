@@ -471,7 +471,8 @@ func startMCP(
 	service, version string, configure func(*trpcmcp.Server),
 ) (*adaptermcp.PreparedServer, trpcregistry.Registry) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	host := endpoint.LocalHost(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -482,7 +483,7 @@ func startMCP(
 	cfg.ServerName = service
 	cfg.ServerVersion = version
 	cfg.ProtocolVersion = trpcmcp.ProtocolVersion_2025_03_26
-	cfg.Host = "127.0.0.1"
+	cfg.Host = host
 	cfg.Port = listener.Addr().(*net.TCPAddr).Port
 	cfg.Timeout = endpoint.RequestTimeout
 	prepared, err := adaptermcp.PrepareServer(ctx, cfg)
