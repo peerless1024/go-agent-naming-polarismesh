@@ -141,7 +141,7 @@ func runAgentCalls(ctx context.Context, remote agent.Agent) error {
 	} {
 		_, err := invokeAgent(ctx, remote, false, test.message)
 		if err == nil || !strings.Contains(err.Error(), test.status) {
-			return fmt.Errorf("Agent %q error = %v, want HTTP %s", test.message, err, test.status)
+			return fmt.Errorf("agent %q error = %v, want HTTP %s", test.message, err, test.status)
 		}
 		log.Printf("expected Agent failure: message=%s error=%v", test.message, err)
 	}

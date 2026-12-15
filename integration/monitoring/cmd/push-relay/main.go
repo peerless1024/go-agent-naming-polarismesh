@@ -147,7 +147,7 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid v2 batch in monitoring run", http.StatusBadRequest)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		http.Error(w, "could not read batch body", http.StatusBadRequest)
@@ -187,7 +187,7 @@ func (p *relay) forward(ctx context.Context, headers http.Header, batch batchRec
 	if err != nil {
 		return http.StatusBadGateway, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	receipt := resp.Header.Get(receiptHeader)
 	switch resp.StatusCode {
