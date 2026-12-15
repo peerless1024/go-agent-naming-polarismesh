@@ -7,21 +7,24 @@ source "${COMMON_DIR}/cleanup_common.sh"
 
 cleanup_init monitoring
 cleanup_add_service "${MONITORING_AGENT_SERVICE:-trpc.polaris.examples.monitoring.agent}"
+cleanup_add_service "${MONITORING_MCP_SERVICE:-trpc.polaris.examples.monitoring.mcp}" true
 
 cleanup_usage() {
     cat <<'EOF'
 Usage: ./examples/monitoring/cleanup.sh [options]
   -f, --force                 apply without prompting
   --dry-run                   query and print the planned cleanup
-  --delete-service            delete the question-mode Agent service and its instances
+  --delete-service            delete the Agent and MCP services and their instances
   --polaris-server HOST       required with --delete-service
   --polaris-http-port PORT    Console HTTP port (default 8090)
   --namespace NAME            Polaris namespace
-  --service NAME              Agent service name
+  --service NAME              additional service name
   --polaris-token TOKEN       Console token
 
-Question mode registers the LLM Agent under trpc.polaris.examples.monitoring.agent
-by default. Deterministic replay mode registers no services.
+By default this removes the AI_AGENT service trpc.polaris.examples.monitoring.agent
+and the MCP service trpc.polaris.examples.monitoring.mcp with its Service Contract.
+Override them with MONITORING_AGENT_SERVICE and MONITORING_MCP_SERVICE. Deterministic
+replay mode registers no services.
 EOF
 }
 

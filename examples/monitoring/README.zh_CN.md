@@ -78,13 +78,17 @@ curl -sS -X POST http://127.0.0.1:18080/trigger
 只允许绑定 loopback 地址。`-timeout` 限制单次 A2A 调用和初始发现；`-host`、`-port`、
 `-registration-port`、`-version` 用于配置进程内 Agent。
 
-提问模式运行期间会注册 AI_AGENT 实例，退出时反注册；服务本身保留在北极星。可用清理脚本
-或 Console 删除：
+提问模式运行期间会注册 AI_AGENT 实例，退出时反注册；AI_AGENT 服务和示例配套的 MCP 服务
+会保留在北极星，可用清理脚本或 Console 删除：
 
 ```bash
 ./examples/monitoring/cleanup.sh --dry-run
 ./examples/monitoring/cleanup.sh --force --delete-service --polaris-server "$POLARIS_SERVER"
 ```
+
+默认会删除 AI_AGENT 服务 `trpc.polaris.examples.monitoring.agent`，以及 MCP 服务
+`trpc.polaris.examples.monitoring.mcp` 及其 Service Contract。如果使用了自定义服务名，
+通过 `MONITORING_AGENT_SERVICE`、`MONITORING_MCP_SERVICE` 覆盖。
 
 如果不允许自动创建服务，请先在 Console 创建 `go-agent-naming-examples` 命名空间和
 `AI_AGENT` 服务 `trpc.polaris.examples.monitoring.agent`，或用 `-namespace`、

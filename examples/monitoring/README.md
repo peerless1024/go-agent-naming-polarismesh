@@ -86,13 +86,19 @@ readiness. Both `-chat-addr` and `-trigger-addr` bind loopback hosts only.
 `-registration-port`, and `-version` configure the hosted Agent.
 
 Question mode registers the AI_AGENT instance while running and deregisters it
-on exit; the service itself remains in Polaris. Delete it with the cleanup
-script or Console:
+on exit; the AI_AGENT service and the MCP service used by the example stay in
+Polaris. Delete them with the cleanup script or Console:
 
 ```bash
 ./examples/monitoring/cleanup.sh --dry-run
 ./examples/monitoring/cleanup.sh --force --delete-service --polaris-server "$POLARIS_SERVER"
 ```
+
+By default the script removes the AI_AGENT service
+`trpc.polaris.examples.monitoring.agent` and the MCP service
+`trpc.polaris.examples.monitoring.mcp` together with its Service Contract. If
+you used custom service names, set `MONITORING_AGENT_SERVICE` and
+`MONITORING_MCP_SERVICE`.
 
 If auto-creation is disabled, create the
 `go-agent-naming-examples` namespace and the `AI_AGENT` service
