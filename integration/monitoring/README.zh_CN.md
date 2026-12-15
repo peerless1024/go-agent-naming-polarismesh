@@ -313,13 +313,13 @@ command -v bash curl jq awk ps
 2. **真实 Polaris 全套套件**（integration 包根目录）：
 
    ```bash
-   export POLARIS_SERVER=<polaris-host>
-   bash integration/verify_all.sh --run-id cloud-verify-01
+   export POLARIS_SERVER=your-polaris-host
+   bash integration/verify_all.sh --run-id=cloud-verify-01
    ```
 
-   依次执行 a2a、mcp、skill、a2a-agentcard、monitoring 和 harness，日志同时写入
-   `integration/.logs/<run-id>.log`。`verify_all.sh` 会核对包的目标平台与云端主机
-   是否一致。
+   依次执行 a2a、a2a-auto-discovery、mcp、skill、a2a-agentcard、monitoring 和
+   harness。目标北极星需支持 Agent 服务发现。脚本核对包的目标平台，并将汇总日志
+   写入 `integration/.logs/<run-id>.log`。
 
 3. **真实 Pull 指标内容**（监控专用包根目录）：
 

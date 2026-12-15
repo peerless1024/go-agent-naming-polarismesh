@@ -120,8 +120,8 @@ github.com/openai/openai-go v1.12.0 h1:NBQCnXzqOTv5wsgNC36PrFEiskGfO5wccfCWDo9S1
 github.com/openai/openai-go v1.12.0/go.mod h1:g461MYGXEXBVdV5SaR/5tNzNbSfwTBBefwc+LlDCK0Y=
 github.com/panjf2000/ants/v2 v2.10.0 h1:zhRg1pQUtkyRiOFo2Sbqwjp0GfBNo9cUY2/Grpx1p+8=
 github.com/panjf2000/ants/v2 v2.10.0/go.mod h1:7ZxyxsqE4vvW0M7LSD8aI3cKwgFhBHbxnlN8mDqHa1I=
-github.com/peerless1024/polaris-go v0.0.0-20261214091214-615f974afff9 h1:RBL43YQPxt48ihO5R798gO96swjZgTTPm+kxrI02GvI=
-github.com/peerless1024/polaris-go v0.0.0-20261214091214-615f974afff9/go.mod h1:syEibFDtCT4MqE6gbgXnCMsOOY7CMAajlnDIs4mZtDY=
+github.com/peerless1024/polaris-go v0.0.0-20261215033833-08fb7da3bcc1 h1:A/mZ0tqzYJdi6w5BcvJv7rucrQftbzE2CExWijg2aVE=
+github.com/peerless1024/polaris-go v0.0.0-20261215033833-08fb7da3bcc1/go.mod h1:syEibFDtCT4MqE6gbgXnCMsOOY7CMAajlnDIs4mZtDY=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537 h1:b44VYHNPmh4DmYthTvnJvERmL7br8xrFhzuKEUrfKnM=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537/go.mod h1:99CiMuw358i5qqoQ5pRGe8JBRRsf45oUBfTRgHnWn2Q=
 github.com/peerless1024/trpc-mcp-go v0.0.0-20261214085638-5d41695a8710 h1:H72FOOL0+V8FrwGRX7X9hT3ZHMGwY8BOuloIOutwlXA=

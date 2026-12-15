@@ -331,13 +331,14 @@ The cloud host does not need a Go toolchain.
 2. **Full suite set against real Polaris** (integration bundle root):
 
    ```bash
-   export POLARIS_SERVER=<polaris-host>
-   bash integration/verify_all.sh --run-id cloud-verify-01
+   export POLARIS_SERVER=your-polaris-host
+   bash integration/verify_all.sh --run-id=cloud-verify-01
    ```
 
-   Runs a2a, mcp, skill, a2a-agentcard, monitoring, and harness in order and
-   writes the output to `integration/.logs/<run-id>.log`. `verify_all.sh`
-   checks that the package target matches the cloud host.
+   Runs a2a, a2a-auto-discovery, mcp, skill, a2a-agentcard, monitoring, and
+   harness in order. The Polaris server must support Agent discovery. The
+   runner checks the package target and writes the aggregate log to
+   `integration/.logs/<run-id>.log`.
 
 3. **Real pull metric content** (monitoring bundle root):
 

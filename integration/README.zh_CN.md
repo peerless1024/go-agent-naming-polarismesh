@@ -182,7 +182,7 @@ Go。目标 OS/CPU 架构必须与云端一致；二进制使用 `CGO_ENABLED=0`
 unzip go-agent-naming-integration-linux-amd64-bin.zip
 cd go-agent-naming-integration
 export POLARIS_SERVER=your-polaris-host
-bash integration/verify_all.sh --run-id cloud-verify-01
+bash integration/verify_all.sh --run-id=cloud-verify-01
 
 # 验证真实 polaris-go AgentDiscoveryAPI：
 bash integration/verify_auto_discovery.sh \

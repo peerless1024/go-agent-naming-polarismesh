@@ -288,25 +288,21 @@ publishing contract supplies them. The selected instance provides the
 validated AgentCard used for the call.
 
 The real Polaris catalog adapter is behind the `polaris_agent_discovery` build
-tag. For verification, `go.mod` pins the `polaris-go` module to
-`github.com/peerless1024/polaris-go@v0.0.0-20261214093527-1144259f34aa`, the
-current `peerless1024/feat/list-agents` revision that exposes
-`NewAgentDiscoveryAPIByContext` and `model.WithAgentDiscoveryToken`. No local
-`go.work` is required.
+tag. This branch pins a Polaris SDK revision with Agent discovery
+(polarismesh/polaris-go#301) and call monitoring. It also pins the A2A
+client revision that provides the call completion callback.
 
-A dependency's `replace` directive does not apply to its consumers. A
-downstream module that enables `polaris_agent_discovery` must require a
-`polaris-go` version containing polarismesh/polaris-go#301. Until that SDK is
-released, add the same fork override to the downstream module:
+Go applies `replace` directives from the main module. Consumers using the
+Agent adapter from this branch can use the same pins in their own `go.mod`.
 
 ```go
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261214093527-1144259f34aa
+replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261215033833-08fb7da3bcc1
+replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261214085638-c541e447b537
 ```
 
 `integration/downstream-consumer` is a separate module that demonstrates this
-consumer-side override. CI builds it with and without the
-`polaris_agent_discovery` tag. Replace the fork pin with a released SDK
-version before release. Catalog queries accept per-call credentials through
+setup. CI builds it with and without the `polaris_agent_discovery` tag.
+Catalog queries accept per-call credentials through
 `WithCatalogToken` on the run context or in a `WithCatalogContext` provider.
 The current `ConsumerAPI.GetInstances` API has no context, so per-caller instance
 credentials require a `naming.ContextInstanceLister`; the default lister uses
