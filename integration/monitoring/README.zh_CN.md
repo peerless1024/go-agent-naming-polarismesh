@@ -21,12 +21,13 @@
 | `lib.sh` | 远端资源准备、进程、指标、清理和归档公共逻辑 |
 | `run-local-pull.sh` | 连接真实 Polaris，验证主调端 Pull `/metrics` |
 | `run-cloud-push.sh` | 连接真实 Polaris，验证 Pushgateway 接收 v2 PUT |
-| `cleanup.sh` | 停止中断运行的进程并清理其归属的远端资源 |
+| `cleanup.sh` | 停止中断或保留运行的进程并清理其归属的远端资源 |
 | `pack-logs.sh` | 打包全部运行记录，便于从云端回传 |
 | `build-materials.sh` | 交叉编译示例与场景二进制并生成云端物料包 |
 | `scenario.sh` | mixed 失败与耗时场景公共逻辑 |
 | `cmd/scenario-endpoints/` | 注册到真实 Polaris 的场景化 Agent/MCP endpoint |
 | `cmd/scenario-caller/` | 发起快、慢、403、503 和工具错误调用的 caller |
+| `cmd/push-relay/` | 把主调端的 v2 PUT 转发到目标网关并记录接收标记 |
 
 ## 每层验证什么
 
@@ -97,6 +98,12 @@ upstream_rq_min_timeout 20
 - ZIP 包需要 `unzip`。
 - 可访问 Polaris 和支持现有 v2 分组路径的 Pushgateway。
 - 不需要 Go 工具链。
+
+打包机需要：
+
+- Go 1.21 或更新版本，并能解析 `go.mod` 中固定的依赖。
+- `jq`，输出 ZIP 时还需要 `zip`。
+- 目标 OS/CPU 架构与云端一致。
 
 ## Polaris 配置
 
@@ -226,9 +233,24 @@ upstream_rq_min_timeout
 - `callee_instance` 非空。
 - 服务发现、MCP 初始化和 `tools/list` 不产生调用样本。
 
-## 云端 Pushgateway 验证
+## 打包、云端部署与验证
 
-生成自包含 Linux 物料包：
+### 两种包
+
+| 包 | 打包命令 | 产物 | 入口 | 验证内容 |
+| --- | --- | --- | --- | --- |
+| 监控专用包 | `./integration/monitoring/build-materials.sh --target linux/amd64` | `integration/monitoring/.build/dist/go-agent-naming-monitoring-linux-amd64.zip` | `run-local-pull.sh`、`run-cloud-push.sh` | 真实 Polaris 的 Pull 指标内容；真实网关是否接收 v2 批次 |
+| 仓库级 integration 包 | `./integration/build-materials.sh --target=linux/amd64`，或 `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin.zip` | `integration/verify_all.sh` | 自包含监控回归 `monitoring.test`；真实 Polaris 的全套套件 |
+
+integration 包只带 `integration/bin/<os>-<arch>/` 下的测试二进制和 AgentCard
+provider/client，不带监控运行器需要的 `agent-provider`、`mcp-server`、
+`monitoring-caller`、`scenario-endpoints`、`scenario-caller` 和 `push-relay`。
+在它里面直接执行 `run-cloud-push.sh` 会因为找不到二进制失败，真实运行请使用监控
+专用包。integration 包的完整说明见 [上级目录 README](../README.zh_CN.md)。
+
+### 打包监控专用包
+
+在仓库根目录执行：
 
 ```bash
 ./integration/monitoring/build-materials.sh --target linux/amd64
@@ -241,23 +263,96 @@ integration/monitoring/.build/dist/
   go-agent-naming-monitoring-linux-amd64.zip
 ```
 
-上传到云端并解压：
+脚本结束会打印产物路径、大小、文件数和 sha256，并在有 `unzip` 时用 `unzip -tq`
+自检。常用参数：
+
+| 参数 | 作用 |
+| --- | --- |
+| `-o, --output PATH` | 自定义输出路径，必须以 `.zip` 或 `.tar.gz` 结尾 |
+| `--target OS/ARCH` | 目标平台，默认 `linux/amd64`，也可用环境变量 `POLARIS_MONITORING_PACKAGE_TARGET` |
+| `--clean` | 只清理 `.build/dist` |
+| `GO_BIN` | 指定 go 可执行文件 |
+
+包内包含：
+
+- `bin/`：`agent-provider`、`mcp-server`、`monitoring-caller`、
+  `scenario-endpoints`、`scenario-caller` 和 `push-relay`，均为 `CGO_ENABLED=0`
+  静态编译。
+- 运行脚本：`lib.sh`、`scenario.sh`、`run-local-pull.sh`、`run-cloud-push.sh`、
+  `cleanup.sh`、`pack-logs.sh` 和 `lib/cleanup_common.sh`。
+- `README.md`、`README.zh_CN.md`、`USAGE.txt` 和 `PACKAGE-INFO.txt`。
+
+包内不含 Token 和运行地址。`PACKAGE-INFO.txt` 记录分支、提交、`git_dirty` 和目标
+平台；在干净工作区打包时 `git_dirty=no`，便于把结果对应到具体提交。`go.mod` 中的
+依赖 pin 变化后需要重新打包。
+
+### 上传与解压
 
 ```bash
 unzip go-agent-naming-monitoring-linux-amd64.zip
 cd go-agent-naming-monitoring
+cat PACKAGE-INFO.txt
+command -v bash curl jq awk ps
 ```
 
-执行 Push 验证：
+云端主机不需要 Go 工具链。
 
-```bash
-POLARIS_SERVER=<polaris-host> \
-./run-cloud-push.sh \
-  --pushgateway-address http://<pushgateway>:9091
-```
+### 云端验证顺序
 
-增加 `--scenario mixed` 会通过 Pushgateway 发送同一组失败和耗时调用，云端通过条件
-仍然是远端接收成功。
+1. **自包含监控回归**（integration 包根目录，不需要 Polaris）：
+
+   ```bash
+   integration/bin/linux-amd64/monitoring.test -test.count=1 -test.v -test.timeout=10m
+   ```
+
+   它是预编译的 `go test ./integration/monitoring`，使用进程内 mock Polaris 和回环
+   fixture。`TestPullCallMetrics` 精确校验 8 组序列和七项指标，
+   `TestPushCallMetrics` 解析实际 Prometheus 文本，核对七项指标、标签、批次头、
+   数值和 Agent/MCP 隔离。退出码 0 即通过。
+
+2. **真实 Polaris 全套套件**（integration 包根目录）：
+
+   ```bash
+   export POLARIS_SERVER=<polaris-host>
+   bash integration/verify_all.sh --run-id cloud-verify-01
+   ```
+
+   依次执行 a2a、mcp、skill、a2a-agentcard、monitoring 和 harness，日志同时写入
+   `integration/.logs/<run-id>.log`。`verify_all.sh` 会核对包的目标平台与云端主机
+   是否一致。
+
+3. **真实 Pull 指标内容**（监控专用包根目录）：
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> ./run-local-pull.sh --scenario mixed
+   ```
+
+   通过标准见下文"Pull 通过标准"和 mixed 场景要求：`success` 场景精确 4 组序列、
+   28 个样本，`mixed` 场景精确 8 组序列、56 个样本。
+
+4. **真实网关 Push 接收**（监控专用包根目录）：
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> \
+   ./run-cloud-push.sh --scenario mixed \
+     --pushgateway-address http://<pushgateway>:9091
+   ```
+
+   `--scenario mixed` 会通过网关发送同一组失败和耗时调用，云端通过条件仍然是远端
+   接收成功，具体要求见下一节。
+
+   需要在接收后继续保留转发器、提供方和主调端时：
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> \
+   ./run-cloud-push.sh --keep-processes \
+     --pushgateway-address http://<pushgateway>:9091
+   ```
+
+   `--keep-processes` 使用 `nohup` 启动进程，保留 Agent 与 MCP 服务，不归档
+   运行目录。Pushgateway 接收两个批次后脚本退出，后续通过 `cleanup.sh` 清理。
+
+### 真实网关 Push 的通过条件
 
 脚本用本次运行的独立归属标记创建两个 Polaris 服务，再启动提供方和主调端。
 本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。网关返回 HTTP 200 或 202 后，
@@ -288,6 +383,26 @@ push-mcp.accepted.json
 会解析实际 Prometheus 文本，核对七项指标、标签、批次头、数值以及 Agent/MCP
 隔离。云端原始记录可供人工排查。持久化和 Barad 查数属于网关侧独立验证。
 
+### 日志回传与清理
+
+监控专用包：
+
+```bash
+./pack-logs.sh
+./cleanup.sh --latest --dry-run
+./cleanup.sh --latest
+```
+
+integration 包：
+
+```bash
+bash integration/pack-logs.sh --run-id cloud-verify-01
+bash integration/cleanup.sh --run-id cloud-verify-01 \
+  --delete-service --force --polaris-server "$POLARIS_SERVER"
+```
+
+运行记录和服务归属见下文"服务名与清理"和"日志与证据"两节。
+
 ## 服务名与清理
 
 每次运行默认创建：
@@ -303,7 +418,8 @@ namespace 默认是 `go-agent-naming-examples`。run ID 默认使用当前时间
 每次运行记录已确认的服务归属，并为 MCP Contract 使用该次运行独立的版本号。
 清理前重新核对归属标记，仅处理该次运行的 Contract 版本。
 
-运行脚本会自动清理。中断后可以执行：
+运行脚本会自动清理。`--keep-processes` 是明确的例外，它会保留进程和服务直到
+执行清理。中断或保留运行后可以执行：
 
 ```bash
 ./integration/monitoring/cleanup.sh --latest --dry-run
@@ -311,6 +427,7 @@ namespace 默认是 `go-agent-naming-examples`。run ID 默认使用当前时间
 ```
 
 使用 `--run-id <id>-pull` 或 `--run-id <id>-push` 选择运行记录。
+清理会停止 `processes.tsv` 中记录的全部进程并核验其身份，删除归属服务后再归档。
 
 ## 日志与证据
 
@@ -329,7 +446,8 @@ integration/monitoring/.logs/<run-id>-<mode>/
 - 指标验证输出
 - 不包含 Token 的 `state.env` 和 `processes.tsv`
 
-有 `zip` 时每次运行会自动归档，否则回退为 `.tar.gz`。回传全部运行记录：
+有 `zip` 时每次完成的运行会自动归档，否则回退为 `.tar.gz`。保留进程的运行由
+`cleanup.sh` 在进程停止后归档。回传已完成的运行记录：
 
 ```bash
 ./integration/monitoring/pack-logs.sh
@@ -384,9 +502,17 @@ MCP 实例注册真实监听端口和 `mcp-endpoint-path`。
 - 首个 Push 周期后两个 v2 分组路径返回 HTTP 200。
 - 初始清理 DELETE 没有被网关拒绝。
 
+### 在 integration 包里直接跑运行脚本失败
+
+integration 包不带监控运行器的二进制。`run-local-pull.sh` 和 `run-cloud-push.sh`
+依次查找 `--bin-dir`、`integration/monitoring/bin` 和
+`integration/monitoring/.build/bin`，都没有时用 Go 构建；云端没有 Go 就会失败。
+真实运行请使用监控专用包。
+
 ## 相关文档
 
 - [本地自动测试说明](test.zh_CN.md)
 - [英文本地自动测试说明](test.md)
 - [可运行监控示例](../../examples/monitoring/README.zh_CN.md)
 - [英文可运行监控示例](../../examples/monitoring/README.md)
+- [integration 云上部署包说明](../README.zh_CN.md)

@@ -21,12 +21,13 @@ MCP Server exposes the deterministic `get_weather` and `add` tools.
 | `lib.sh` | Shared remote setup, process, metric, cleanup, and archive helpers |
 | `run-local-pull.sh` | Real Polaris verification through the caller's pull `/metrics` endpoint |
 | `run-cloud-push.sh` | Real Polaris and v2 PUTs accepted by Pushgateway |
-| `cleanup.sh` | Stops an interrupted run and removes its owned remote resources |
+| `cleanup.sh` | Stops an interrupted or retained run and removes its owned remote resources |
 | `pack-logs.sh` | Packages all recorded runs for transfer from a cloud host |
 | `build-materials.sh` | Cross-compiles example and scenario binaries and builds a cloud bundle |
 | `scenario.sh` | Mixed failure and latency scenario helpers |
 | `cmd/scenario-endpoints/` | Scenario-aware Agent and MCP endpoints registered in real Polaris |
 | `cmd/scenario-caller/` | Caller that drives fast, slow, 403, 503, and tool-error cases |
+| `cmd/push-relay/` | Forwards the caller's v2 PUTs to the target gateway and records acceptance markers |
 
 ## What Each Layer Proves
 
@@ -103,6 +104,12 @@ The cloud bundle requires:
 - `unzip` when the bundle is a ZIP archive.
 - Network access to Polaris and a Pushgateway that accepts the existing v2 group paths.
 - No Go toolchain.
+
+The build machine requires:
+
+- Go 1.21 or newer with access to the dependencies pinned in `go.mod`.
+- `jq`, and `zip` when the output is a ZIP archive.
+- A target OS/CPU architecture that matches the cloud host.
 
 ## Polaris Configuration
 
@@ -239,9 +246,25 @@ For each real example call:
 - `callee_instance` is non-empty.
 - Discovery, MCP initialization, and `tools/list` do not create call samples.
 
-## Cloud Pushgateway Verification
+## Packaging, Cloud Deployment, and Verification
 
-Build the self-contained Linux bundle:
+### Two Bundles
+
+| Bundle | Build command | Output | Entrypoint | What it verifies |
+| --- | --- | --- | --- | --- |
+| Monitoring bundle | `./integration/monitoring/build-materials.sh --target linux/amd64` | `integration/monitoring/.build/dist/go-agent-naming-monitoring-linux-amd64.zip` | `run-local-pull.sh`, `run-cloud-push.sh` | Pull metric content against real Polaris; whether a real gateway accepts v2 batches |
+| Repository integration bundle | `./integration/build-materials.sh --target=linux/amd64`, or `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin.zip` | `integration/verify_all.sh` | Self-contained monitoring regression `monitoring.test`; the full suite set against real Polaris |
+
+The integration bundle only carries the test binaries and AgentCard
+provider/client under `integration/bin/<os>-<arch>/`. It does not contain
+`agent-provider`, `mcp-server`, `monitoring-caller`, `scenario-endpoints`,
+`scenario-caller`, or `push-relay`, so running `run-cloud-push.sh` from it
+fails with a missing binary. Use the monitoring bundle for real runs. The
+integration bundle is documented in the [parent README](../README.md).
+
+### Building the Monitoring Bundle
+
+Run from the repository root:
 
 ```bash
 ./integration/monitoring/build-materials.sh --target linux/amd64
@@ -254,23 +277,103 @@ integration/monitoring/.build/dist/
   go-agent-naming-monitoring-linux-amd64.zip
 ```
 
-Upload and unpack it on the cloud host:
+The script prints the output path, size, file count, and sha256, and verifies
+the archive with `unzip -tq` when `unzip` is available. Useful options:
+
+| Option | Purpose |
+| --- | --- |
+| `-o, --output PATH` | Custom output path, must end with `.zip` or `.tar.gz` |
+| `--target OS/ARCH` | Binary target, default `linux/amd64`, also settable with `POLARIS_MONITORING_PACKAGE_TARGET` |
+| `--clean` | Only remove `.build/dist` |
+| `GO_BIN` | Go binary to use |
+
+The bundle contains:
+
+- `bin/`: `agent-provider`, `mcp-server`, `monitoring-caller`,
+  `scenario-endpoints`, `scenario-caller`, and `push-relay`, all statically
+  built with `CGO_ENABLED=0`.
+- Runner scripts: `lib.sh`, `scenario.sh`, `run-local-pull.sh`,
+  `run-cloud-push.sh`, `cleanup.sh`, `pack-logs.sh`, and
+  `lib/cleanup_common.sh`.
+- `README.md`, `README.zh_CN.md`, `USAGE.txt`, and `PACKAGE-INFO.txt`.
+
+Tokens and runtime addresses are not included. `PACKAGE-INFO.txt` records the
+branch, commit, `git_dirty`, and target. Building from a clean worktree yields
+`git_dirty=no`, which ties a result to a specific commit. Rebuild the bundle
+after the dependency pins in `go.mod` change.
+
+### Upload and Unpack
 
 ```bash
 unzip go-agent-naming-monitoring-linux-amd64.zip
 cd go-agent-naming-monitoring
+cat PACKAGE-INFO.txt
+command -v bash curl jq awk ps
 ```
 
-Run the push verification:
+The cloud host does not need a Go toolchain.
 
-```bash
-POLARIS_SERVER=<polaris-host> \
-./run-cloud-push.sh \
-  --pushgateway-address http://<pushgateway>:9091
-```
+### Cloud Verification Order
 
-Add `--scenario mixed` to send the same failure and latency calls through
-Pushgateway. The cloud pass criteria remain remote acceptance.
+1. **Self-contained monitoring regression** (integration bundle root, no
+   Polaris):
+
+   ```bash
+   integration/bin/linux-amd64/monitoring.test -test.count=1 -test.v -test.timeout=10m
+   ```
+
+   This is the prebuilt `go test ./integration/monitoring` with the in-process
+   mock Polaris and loopback fixtures. `TestPullCallMetrics` checks exactly
+   eight series and seven metrics, and `TestPushCallMetrics` parses the exact
+   Prometheus text for all seven metrics, labels, batch headers, values, and
+   Agent/MCP isolation. Exit code 0 means pass.
+
+2. **Full suite set against real Polaris** (integration bundle root):
+
+   ```bash
+   export POLARIS_SERVER=<polaris-host>
+   bash integration/verify_all.sh --run-id cloud-verify-01
+   ```
+
+   Runs a2a, mcp, skill, a2a-agentcard, monitoring, and harness in order and
+   writes the output to `integration/.logs/<run-id>.log`. `verify_all.sh`
+   checks that the package target matches the cloud host.
+
+3. **Real pull metric content** (monitoring bundle root):
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> ./run-local-pull.sh --scenario mixed
+   ```
+
+   Pass criteria are the Pull Pass Criteria and mixed scenario requirements
+   below: exactly four series and 28 samples for `success`, and exactly eight
+   series and 56 samples for `mixed`.
+
+4. **Real gateway push acceptance** (monitoring bundle root):
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> \
+   ./run-cloud-push.sh --scenario mixed \
+     --pushgateway-address http://<pushgateway>:9091
+   ```
+
+   `--scenario mixed` sends the same failure and latency calls through the
+   gateway. The cloud pass criteria remain remote acceptance, detailed in the
+   next section.
+
+   Keep the relay, providers, and caller running after acceptance:
+
+   ```bash
+   POLARIS_SERVER=<polaris-host> \
+   ./run-cloud-push.sh --keep-processes \
+     --pushgateway-address http://<pushgateway>:9091
+   ```
+
+   `--keep-processes` starts the processes with `nohup`, retains the Agent
+   and MCP services, skips the run archive, and exits after Pushgateway
+   accepts both batches. Stop them later with `cleanup.sh`.
+
+### Real Gateway Push Pass Criteria
 
 The runner creates two Polaris services with a unique owner marker and starts
 the providers and the caller. Its loopback relay forwards the caller's actual
@@ -306,6 +409,27 @@ metrics, labels, batch headers, values, and Agent/MCP isolation. Cloud raw
 records remain available for manual inspection. Persistence and Barad queries
 are separate gateway-side checks.
 
+### Log Transfer and Cleanup
+
+Monitoring bundle:
+
+```bash
+./pack-logs.sh
+./cleanup.sh --latest --dry-run
+./cleanup.sh --latest
+```
+
+Integration bundle:
+
+```bash
+bash integration/pack-logs.sh --run-id cloud-verify-01
+bash integration/cleanup.sh --run-id cloud-verify-01 \
+  --delete-service --force --polaris-server "$POLARIS_SERVER"
+```
+
+Run records and service ownership are described in Service Names and Cleanup
+and Logs and Evidence below.
+
 ## Service Names and Cleanup
 
 By default, each run creates:
@@ -322,7 +446,9 @@ Each run records its confirmed service ownership and uses a unique MCP
 Contract version. Cleanup checks the owner marker again and targets only that
 run's Contract version.
 
-The run scripts clean up automatically. For an interrupted run:
+The run scripts clean up automatically. `--keep-processes` is the explicit
+exception: it retains the processes and their services until cleanup. For an
+interrupted or retained run:
 
 ```bash
 ./integration/monitoring/cleanup.sh --latest --dry-run
@@ -330,6 +456,8 @@ The run scripts clean up automatically. For an interrupted run:
 ```
 
 Use `--run-id <id>-pull` or `--run-id <id>-push` to select a recorded run.
+Cleanup stops every process recorded in `processes.tsv`, verifies its identity,
+removes the owned services, and then archives the run.
 
 ## Logs and Evidence
 
@@ -348,8 +476,9 @@ Important artifacts include:
 - Metric verification output
 - `state.env` and `processes.tsv` without tokens
 
-Each run is archived automatically when `zip` is available, with a `.tar.gz`
-fallback. Package all runs for transfer with:
+Each completed run is archived automatically when `zip` is available, with a
+`.tar.gz` fallback. Retained-process runs are archived by `cleanup.sh` after
+the processes stop. Package completed runs for transfer with:
 
 ```bash
 ./integration/monitoring/pack-logs.sh
@@ -411,9 +540,18 @@ Confirm:
 - The two v2 group paths return HTTP 200 or 202 after the first push interval.
 - Inspect `push-relay.log` for forwarding and HTTP errors.
 
+### Runner scripts fail inside the integration bundle
+
+The integration bundle does not contain the monitoring runner binaries.
+`run-local-pull.sh` and `run-cloud-push.sh` look for `--bin-dir`,
+`integration/monitoring/bin`, and `integration/monitoring/.build/bin` in that
+order, and build with Go when none exists. That fails on a cloud host without
+Go. Use the monitoring bundle for real runs.
+
 ## Related Documentation
 
 - [Local regression test guide](test.md)
 - [Chinese local regression test guide](test.zh_CN.md)
 - [Runnable monitoring example](../../examples/monitoring/README.md)
 - [Chinese runnable monitoring example](../../examples/monitoring/README.zh_CN.md)
+- [Integration cloud bundle guide](../README.md)
