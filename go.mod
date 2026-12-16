@@ -6,7 +6,7 @@ replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go
 
 replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7
 
-replace trpc.group/trpc-go/trpc-mcp-go => github.com/peerless1024/trpc-mcp-go v0.0.0-20261215072616-d68b765d7d84
+replace trpc.group/trpc-go/trpc-mcp-go => github.com/peerless1024/trpc-mcp-go v0.0.0-20261216092958-0a7ae84a2594
 
 require (
 	github.com/google/uuid v1.6.0

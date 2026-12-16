@@ -124,8 +124,8 @@ github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7 h1:r2wAgfa
 github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7/go.mod h1:syEibFDtCT4MqE6gbgXnCMsOOY7CMAajlnDIs4mZtDY=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3 h1:8M5xS9WqUi0tWKvCzDca/qPb2otYdDQQTbHbqi8FBIY=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3/go.mod h1:99CiMuw358i5qqoQ5pRGe8JBRRsf45oUBfTRgHnWn2Q=
-github.com/peerless1024/trpc-mcp-go v0.0.0-20261215072616-d68b765d7d84 h1:kW7WQC0XqdyNNGW5zHJQJj9rS2F8jL223rFJnWpT4+Y=
-github.com/peerless1024/trpc-mcp-go v0.0.0-20261215072616-d68b765d7d84/go.mod h1:OT6rLglkdaQ17D2T1Y87Y/ckItzdsEldDbw7dHAbGEA=
+github.com/peerless1024/trpc-mcp-go v0.0.0-20261216092958-0a7ae84a2594 h1:M3yyEoky9G64ryh3iUt1ma/ZtsgBGV63XThQH6my0Ss=
+github.com/peerless1024/trpc-mcp-go v0.0.0-20261216092958-0a7ae84a2594/go.mod h1:OT6rLglkdaQ17D2T1Y87Y/ckItzdsEldDbw7dHAbGEA=
 github.com/perimeterx/marshmallow v1.1.5 h1:a2LALqQ1BlHM8PZblsDdidgv1mWi1DgC2UmX50IvK2s=
 github.com/perimeterx/marshmallow v1.1.5/go.mod h1:dsXbUu8CRzfYP5a87xpp0xq9S3u0Vchtcl8we9tYaXw=
 github.com/pierrec/lz4/v4 v4.1.21 h1:yOVMLb6qSIDP67pl/5F7RepeKYu/VmTyEXvuMI5d9mQ=

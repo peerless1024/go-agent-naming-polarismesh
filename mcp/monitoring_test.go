@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,7 +186,7 @@ func TestPoolReportsToolCallsAcrossHTTPTransports(t *testing.T) {
 			cfg.ClientOptions = []trpcmcp.ClientOption{trpcmcp.WithRetry(trpcmcp.RetryConfig{
 				MaxRetries: 1, InitialBackoff: time.Millisecond, BackoffFactor: 1, MaxBackoff: time.Millisecond,
 			})}
-			server := newToolMonitoringServer(t, cfg, legacy)
+			server, redirectedGETs := newToolMonitoringServer(t, cfg, legacy)
 			address, err := url.Parse(server.URL)
 			require.NoError(t, err)
 			port, err := strconv.ParseUint(address.Port(), 10, 32)
@@ -242,9 +243,7 @@ func TestPoolReportsToolCallsAcrossHTTPTransports(t *testing.T) {
 				if tc.callError {
 					require.Error(t, err, tc.tool)
 					if tc.tool == "redirect-to-get" {
-						var status *trpcmcp.HTTPStatusError
-						require.ErrorAs(t, err, &status)
-						require.Equal(t, http.StatusForbidden, status.StatusCode, "the client still follows the GET")
+						require.EqualValues(t, 1, redirectedGETs.Load(), "the client still follows the GET")
 					}
 				} else {
 					require.NoError(t, err, tc.tool)
@@ -493,9 +492,10 @@ func newTaskMonitoringServer(t *testing.T, cfg Config, legacy bool) (*httptest.S
 	return server, counts
 }
 
-func newToolMonitoringServer(t *testing.T, cfg Config, legacy bool) *httptest.Server {
+func newToolMonitoringServer(t *testing.T, cfg Config, legacy bool) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	responses := make(chan []byte, 4)
+	redirectedGETs := new(atomic.Int32)
 	var mu sync.Mutex
 	attempts := make(map[string]int)
 	getPath, postPath := cfg.EndpointPath+"/get", cfg.EndpointPath+"/post"
@@ -503,6 +503,8 @@ func newToolMonitoringServer(t *testing.T, cfg Config, legacy bool) *httptest.Se
 		if r.URL.Path == getPath {
 			if r.Method != http.MethodGet {
 				t.Errorf("redirected method = %s, want GET", r.Method)
+			} else {
+				redirectedGETs.Add(1)
 			}
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -593,7 +595,7 @@ func newToolMonitoringServer(t *testing.T, cfg Config, legacy bool) *httptest.Se
 		_ = json.NewEncoder(w).Encode(response)
 	}))
 	t.Cleanup(server.Close)
-	return server
+	return server, redirectedGETs
 }
 
 func assertFullMonitoringPayload(t *testing.T, params trpcmcp.CallToolParams) {
