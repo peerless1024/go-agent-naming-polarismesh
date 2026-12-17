@@ -117,6 +117,10 @@ Push 会按 `PUT /metrics/job/polaris-client/callee_instance_type/agent` 与 `..
 `-pushgateway-address` 可覆盖环境变量。`-config path/to/file.yaml` 直接加载显式 SDK
 配置（本目录的 `pull.yaml` / `push.yaml`），并优先于 `-mode`。
 
+Push v2 会设置 `pushGatewayBatchSemantics: true`。只能使用支持批次幂等和按完成
+分钟聚合的 Polaris Pushgateway。标准 Pushgateway 即使返回 HTTP 200 或 202，也不
+满足该契约。
+
 ## 确定性回放模式
 
 未传入 `-question`、`-interactive`、`-chat-addr` 时，示例保持原有确定性行为，

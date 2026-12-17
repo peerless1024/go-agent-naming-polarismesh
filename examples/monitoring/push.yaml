@@ -10,5 +10,6 @@ global:
       prometheus:
         type: push
         reportVersion: 2
+        pushGatewayBatchSemantics: true
         address: "${POLARIS_PUSHGATEWAY_ADDRESS}"
         interval: 10s

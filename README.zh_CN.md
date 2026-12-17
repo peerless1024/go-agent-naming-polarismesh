@@ -267,7 +267,7 @@ Go 使用主模块的 `replace` 指令。下游使用当前分支的 Agent 适�
 可在自己的 `go.mod` 中使用相同版本。
 
 ```go
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7
+replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
 replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
 ```
 
@@ -405,9 +405,12 @@ SDKContext。各自的 `Close` 最多等一秒发送已接受的样本，超时�
 
 Push 模式下 MCP 和 Agent 分别使用
 `/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` 路径。每个固定批次
-携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。SDK 将 HTTP 200 或 202
-视为接收成功。持久化、跨副本去重和 Barad 聚合由网关侧负责。普通微服务、限流和
-熔断指标继续使用 v1 实例路径。
+携带 v2 版本、SDKContextID、批次号和 UTC 完成分钟请求头。`reportVersion: 2` 的
+Push 必须配置 `pushGatewayBatchSemantics: true`，表示接收端会按
+`(SDKContextID, callee_instance_type, batch_id)` 幂等，并按完成分钟聚合。标准
+Pushgateway 的 PUT 会覆盖同分组，不满足该契约。云端验证转发器还要求返回匹配的
+`X-Polaris-Metrics-Accepted-Batch-ID`，只有 HTTP 200 或 202 会被拒绝。普通微服务、
+限流和熔断指标继续使用 v1 实例路径。
 
 ## 北极星 API
 

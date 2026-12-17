@@ -96,7 +96,7 @@ upstream_rq_min_timeout 20
 
 - `bash`、`curl`、`jq`、`awk`、`cmp` 和 `ps`。
 - ZIP 包需要 `unzip`。
-- 可访问 Polaris 和支持现有 v2 分组路径的 Pushgateway。
+- 可访问 Polaris 和支持 v2 批次幂等、完成分钟聚合的 Polaris Pushgateway。
 - 不需要 Go 工具链。
 
 打包机需要：
@@ -158,6 +158,9 @@ POLARIS_SERVER=<polaris-host> \
 6. 先启动 Pull 抓取，再运行真实 monitoring caller。
 7. 在调用进行期间捕获主调端 `GET /metrics` 的每个不同窗口，合并本轮覆盖的窗口后
    验证全部调用序列。
+
+每个 Pull 响应都包含 `X-Polaris-Metrics-Window-ID`。运行器使用该 ID 而不是指标正文
+区分同一窗口的重复抓取和内容恰好相同的相邻窗口。
 8. 默认停止进程并删除两个归属服务。
 
 常用参数：
@@ -374,8 +377,9 @@ command -v bash curl jq awk cmp ps
 ### 真实网关 Push 的通过条件
 
 脚本用本次运行的独立归属标记创建两个 Polaris 服务，再启动提供方和主调端。
-本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。网关返回 HTTP 200 或 202 后，
-将原始正文和批次元数据写到 `push-receipts/`。
+本机回环转发器把主调端的实际 v2 PUT 转发到目标网关。只有网关返回 HTTP 200 或 202，
+并在 `X-Polaris-Metrics-Accepted-Batch-ID` 中确认原批次号后，才将原始正文和批次
+元数据写到 `push-receipts/`。
 相同批次号只记录一次。原始记录只用于排查，云端脚本不会解析或断言其中的指标正文。
 
 目标网关需提供以下现有分组写入路径。
@@ -385,8 +389,9 @@ PUT /metrics/job/polaris-client/callee_instance_type/agent
 PUT /metrics/job/polaris-client/callee_instance_type/mcp
 ```
 
-网关返回 HTTP 200 或 202 即视为接收成功。网关开启写鉴权时，通过
-`PUSHGATEWAY_TOKEN` 为转发的 PUT 配置 Bearer Token。
+网关必须返回 HTTP 200 或 202，并返回匹配的持久批次回执。标准 Pushgateway 的裸
+200/202 会被拒绝。网关开启写鉴权时，通过 `PUSHGATEWAY_TOKEN` 为转发的 PUT 配置
+Bearer Token。
 
 以下两个接收标记都存在后，云端运行通过：
 
@@ -395,8 +400,8 @@ push-agent.accepted.json
 push-mcp.accepted.json
 ```
 
-标记记录 SDKContextID、批次号、完成分钟、网关状态，以及可选的匹配回执。云端环境
-不验证 Prometheus 正文。
+标记记录 SDKContextID、批次号、完成分钟、网关状态和匹配的网关回执。云端环境不验证
+Prometheus 正文。
 
 指标内容由本地 `go test ./integration/monitoring` 验证。`TestPushCallMetrics`
 会解析实际 Prometheus 文本，核对七项指标、标签、批次头、数值以及 Agent/MCP
@@ -518,8 +523,9 @@ MCP 实例注册真实监听端口和 `mcp-endpoint-path`。
 
 - 云端主机可访问 v2 接口，且网关已连接共享库。
 - SDK 可以无鉴权写入，或已使用鉴权代理。
-- 首个 Push 周期后两个 v2 分组路径返回 HTTP 200。
-- 初始清理 DELETE 没有被网关拒绝。
+- 首个 Push 周期后两个 v2 分组路径返回 HTTP 200 或 202，并返回匹配的
+  `X-Polaris-Metrics-Accepted-Batch-ID`。
+- `push-relay.log` 中没有缺失或不匹配回执的错误。
 
 ### 在 integration 包里直接跑运行脚本失败
 

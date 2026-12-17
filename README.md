@@ -296,7 +296,7 @@ Go applies `replace` directives from the main module. Consumers using the
 Agent adapter from this branch can use the same pins in their own `go.mod`.
 
 ```go
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7
+replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
 replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
 ```
 
@@ -466,10 +466,14 @@ when selected.
 In `push` mode, MCP and Agent use separate
 `/metrics/job/polaris-client/callee_instance_type/{mcp,agent}` paths. Each fixed
 batch carries the v2 version, SDK context ID, batch ID, and UTC completion minute
-headers. The SDK treats HTTP 200 or 202 as acceptance. Durable persistence,
-cross-replica deduplication, and Barad aggregation remain gateway-side
-responsibilities. Ordinary microservice, rate-limit, and circuit-breaker
-metrics keep the v1 instance path.
+headers. `reportVersion: 2` Push requires
+`pushGatewayBatchSemantics: true`, which acknowledges a Polaris Pushgateway
+that deduplicates `(SDKContextID, callee_instance_type, batch_id)` and
+aggregates by completion minute. A standard Pushgateway PUT overwrites its
+group and does not satisfy this contract. The cloud verification relay also
+requires a matching `X-Polaris-Metrics-Accepted-Batch-ID`; a bare HTTP 200 or
+202 is rejected. Ordinary microservice, rate-limit, and circuit-breaker metrics
+keep the v1 instance path.
 
 ## Polaris APIs
 

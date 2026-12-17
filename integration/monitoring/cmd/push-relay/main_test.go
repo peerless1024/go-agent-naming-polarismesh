@@ -108,6 +108,27 @@ func TestRelayRejectsMismatchedGatewayReceipt(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestRelayRejectsMissingGatewayReceipt(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer gateway.Close()
+
+	run := t.TempDir()
+	relay, err := newRelay(gateway.URL, "", run, "integration", "agent", "mcp")
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPut, groupPath+"mcp", strings.NewReader("body"))
+	req.Header.Set(versionHeader, "2")
+	req.Header.Set(contextHeader, "sdk-test")
+	req.Header.Set(batchHeader, "batch-1")
+	req.Header.Set(minuteHeader, "60")
+	response := httptest.NewRecorder()
+	relay.ServeHTTP(response, req)
+	require.Equal(t, http.StatusBadGateway, response.Code)
+	_, err = os.Stat(filepath.Join(run, "push-mcp.accepted.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestRelayDoesNotFollowGatewayRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/followed" {

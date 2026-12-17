@@ -48,6 +48,13 @@ type sample struct {
 	labels
 }
 
+func v2Labels(key labels) labels {
+	if key.instanceType == string(model.InstanceTypeA2A) {
+		key.instanceType = string(model.InstanceTypeAgent)
+	}
+	return key
+}
+
 type callRecord struct {
 	delayNS     int64
 	httpStatus  int
@@ -127,14 +134,14 @@ func TestPullCallMetrics(t *testing.T) {
 
 	closeClients()
 	pullExpectations := map[labels]sampleExpectation{
-		{namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "success", "0"}:          {2, http.StatusOK},
-		{namespace, agentService, endpoints.agent, "agent", "SendStreamingMessage", "", "success", "0"}: {1, http.StatusOK},
-		{namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "fail", "403"}:           {1, http.StatusForbidden},
-		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "success", "0"}:           {1, http.StatusOK},
-		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "lookup", "success", "0"}:           {1, http.StatusOK},
-		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "fail", "403"}:            {1, http.StatusForbidden},
-		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "fail", "503"}:            {1, http.StatusServiceUnavailable},
-		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "lookup", "fail", "-1"}:             {1, http.StatusOK},
+		{namespace, agentService, endpoints.agent, "a2a", "SendMessage", "", "success", "0"}:          {2, http.StatusOK},
+		{namespace, agentService, endpoints.agent, "a2a", "SendStreamingMessage", "", "success", "0"}: {1, http.StatusOK},
+		{namespace, agentService, endpoints.agent, "a2a", "SendMessage", "", "fail", "403"}:           {1, http.StatusForbidden},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "success", "0"}:         {1, http.StatusOK},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "lookup", "success", "0"}:         {1, http.StatusOK},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "fail", "403"}:          {1, http.StatusForbidden},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "fail", "503"}:          {1, http.StatusServiceUnavailable},
+		{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "lookup", "fail", "-1"}:           {1, http.StatusOK},
 	}
 	expected := expectedSamples(t, consumer.snapshot(), pullExpectations)
 	reporter, err := sdk.GetPlugins().GetPlugin(common.TypeStatReporter, polarisprom.PluginName)
@@ -202,13 +209,14 @@ func expectedSamples(
 		if key.result == "success" {
 			success = want.count
 		}
-		expected[sample{"upstream_rq_total", key}] = float64(want.count)
-		expected[sample{"upstream_rq_success", key}] = float64(success)
-		expected[sample{"upstream_rq_4xx", key}] = float64(status4xx)
-		expected[sample{"upstream_rq_5xx", key}] = float64(status5xx)
-		expected[sample{"upstream_rq_timeout", key}] = durationMillis(sumNS)
-		expected[sample{"upstream_rq_max_timeout", key}] = durationMillis(maximumNS)
-		expected[sample{"upstream_rq_min_timeout", key}] = durationMillis(minimumNS)
+		metricKey := v2Labels(key)
+		expected[sample{"upstream_rq_total", metricKey}] = float64(want.count)
+		expected[sample{"upstream_rq_success", metricKey}] = float64(success)
+		expected[sample{"upstream_rq_4xx", metricKey}] = float64(status4xx)
+		expected[sample{"upstream_rq_5xx", metricKey}] = float64(status5xx)
+		expected[sample{"upstream_rq_timeout", metricKey}] = durationMillis(sumNS)
+		expected[sample{"upstream_rq_max_timeout", metricKey}] = durationMillis(maximumNS)
+		expected[sample{"upstream_rq_min_timeout", metricKey}] = durationMillis(minimumNS)
 	}
 	return expected
 }
@@ -297,6 +305,7 @@ func TestPushCallMetrics(t *testing.T) {
 					t.Error("Pushgateway test fixture ran out of capture space")
 				}
 			}
+			w.Header().Set("X-Polaris-Metrics-Accepted-Batch-ID", r.Header.Get("X-Polaris-Metrics-Batch-ID"))
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -331,7 +340,7 @@ func TestPushCallMetrics(t *testing.T) {
 	sdkContextID := sdk.GetValueContext().GetClientId()
 	legacyPath := "/metrics/job/polaris-client/instance/" + sdkContextID
 	mcpKey := labels{namespace, mcpService, endpoints.mcp, "mcp", "tools/call", "search", "success", "0"}
-	agentKey := labels{namespace, agentService, endpoints.agent, "agent", "SendMessage", "", "success", "0"}
+	agentKey := labels{namespace, agentService, endpoints.agent, "a2a", "SendMessage", "", "success", "0"}
 	microKey := labels{namespace, microservice, endpoints.micro, "microservice", "ping", "", "success", "0"}
 	records := consumer.snapshot()
 	require.Len(t, records, 3)

@@ -52,11 +52,12 @@ receiver, under `/metrics/job/polaris-client/callee_instance_type/mcp` and
 - Parse the version, SDK context ID, batch ID, and UTC completion minute headers.
 - Parse the Prometheus 0.0.4 Gauge body and check all seven metrics, the Tool
   label, service, and type isolation.
-- HTTP 202 is sufficient; an empty request or shutdown `DELETE` does not count.
+- The receiver returns HTTP 202 with `X-Polaris-Metrics-Accepted-Batch-ID` equal
+  to the request batch ID; an empty request or shutdown `DELETE` does not count.
 - The local suite does not verify a production gateway, Barad, persistent
   idempotency, deduplication retention, or real storage retention.
 
 The suite pins
-`github.com/peerless1024/polaris-go v0.0.0-20261211111904-e2856ffab064` through a
+`github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b` through a
 remote `replace`. For a live deployment, see the
 [monitoring example](../../examples/monitoring/README.md).

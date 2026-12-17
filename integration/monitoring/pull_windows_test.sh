@@ -36,9 +36,44 @@ normalize_pull_snapshot "${scratch}/full-snapshot.metrics" "${scratch}/normalize
 grep -Fq "upstream_rq_total${labels} 1" "${scratch}/normalized.metrics"
 ! grep -Fq "unrelated_metric" "${scratch}/normalized.metrics"
 
+printf '%s\n' \
+    $'HTTP/1.1 200 OK' \
+    $'X-Polaris-Metrics-Window-ID: process-1\r' \
+    $'\r' > "${scratch}/headers.txt"
+[[ "$(pull_window_id "${scratch}/headers.txt")" == "process-1" ]]
+
 AGENT_SERVICE=agent
+write_window "${scratch}/identical.metrics" 20.000001
+capture_pull_window "${scratch}/capture" window-1 "${scratch}/identical.metrics"
+capture_pull_window "${scratch}/capture" window-1 "${scratch}/identical.metrics"
+capture_pull_window "${scratch}/capture" window-2 "${scratch}/identical.metrics"
+[[ "$(find "${scratch}/capture/pull.windows" -type f -name 'window-*.metrics' | wc -l | tr -d ' ')" == "2" ]]
+[[ "$(grep -c . "${scratch}/capture/pull.window-ids")" == "2" ]]
+
 verify_series_counts "${scratch}/merged.metrics" agent agent SendMessage "" \
     success 0 true 2 2 0 0 multi
+for metric in upstream_rq_total upstream_rq_success; do
+    assert_metric_exact "${scratch}/capture/pull.metrics" "${metric}" agent agent \
+        SendMessage "" success 0 true 2
+done
+for metric in upstream_rq_4xx upstream_rq_5xx; do
+    assert_metric_exact "${scratch}/capture/pull.metrics" "${metric}" agent agent \
+        SendMessage "" success 0 true 0
+done
+sum="$(metric_value "${scratch}/capture/pull.metrics" upstream_rq_timeout agent agent \
+    SendMessage "" success 0 true)"
+max="$(metric_value "${scratch}/capture/pull.metrics" upstream_rq_max_timeout agent agent \
+    SendMessage "" success 0 true)"
+min="$(metric_value "${scratch}/capture/pull.metrics" upstream_rq_min_timeout agent agent \
+    SendMessage "" success 0 true)"
+awk -v sum="${sum}" -v max="${max}" -v min="${min}" '
+    function abs(value) { return value < 0 ? -value : value }
+    BEGIN {
+        exit !(abs((sum + 0) - 40.000002) <= 0.000001 &&
+            abs((max + 0) - 20.000001) <= 0.000001 &&
+            abs((min + 0) - 20.000001) <= 0.000001)
+    }
+'
 
 duration_relation_matches 140.000004 120.000003 20.000001 multi
 duration_relation_matches 20.000001 20.000001 20.000001 single

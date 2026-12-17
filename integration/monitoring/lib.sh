@@ -822,6 +822,7 @@ global:
       prometheus:
         type: push
         reportVersion: 2
+        pushGatewayBatchSemantics: true
         address: "\${POLARIS_PUSHGATEWAY_ADDRESS}"
         interval: ${METRICS_INTERVAL}
 EOF
@@ -1022,6 +1023,41 @@ normalize_pull_snapshot() {
     grep '^upstream_rq_' "${source}" > "${output}" || true
 }
 
+pull_window_id() {
+    local headers="$1"
+    awk '
+        tolower($1) == "x-polaris-metrics-window-id:" {
+            value = $2
+            sub(/\r$/, "", value)
+        }
+        END { print value }
+    ' "${headers}"
+}
+
+capture_pull_window() {
+    local run_dir="$1"
+    local window_id="$2"
+    local snapshot="$3"
+    local ids_file="${run_dir}/pull.window-ids"
+    local normalized="${run_dir}/pull.v2.snapshot"
+    local window_dir="${run_dir}/pull.windows"
+    local merged="${run_dir}/pull.metrics"
+    local window_file window_count
+    mkdir -p "${window_dir}"
+    normalize_pull_snapshot "${snapshot}" "${normalized}"
+    if [[ -f "${ids_file}" ]] && grep -Fxq -- "${window_id}" "${ids_file}"; then
+        return 0
+    fi
+    printf '%s\n' "${window_id}" >> "${ids_file}"
+    if [[ ! -s "${normalized}" ]]; then
+        return 0
+    fi
+    window_count="$(grep -c . "${ids_file}")"
+    window_file="${window_dir}/window-${window_count}.metrics"
+    cp -f "${normalized}" "${window_file}"
+    merge_pull_windows "${merged}" "${window_dir}"/window-*.metrics
+}
+
 merge_pull_windows() {
     local output="$1"
     shift
@@ -1062,35 +1098,26 @@ merge_pull_windows() {
 }
 
 poll_pull_metrics() {
-    local timeout_seconds deadline status file snapshot normalized previous last_error verify_result
-    local window_dir window_file window_count=0
-    local -a window_files=()
+    local timeout_seconds deadline status file snapshot headers window_id window_count last_error verify_result
     timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
     deadline=$((SECONDS + timeout_seconds))
     file="${RUN_DIR}/pull.metrics"
     snapshot="${RUN_DIR}/pull.snapshot"
-    normalized="${RUN_DIR}/pull.v2.snapshot"
-    previous="${RUN_DIR}/pull.previous"
-    window_dir="${RUN_DIR}/pull.windows"
+    headers="${RUN_DIR}/pull.headers"
     last_error="${RUN_DIR}/pull.verify.log"
-    mkdir -p "${window_dir}"
     : > "${file}"
     : > "${last_error}"
     while ((SECONDS < deadline)); do
-        status="$(curl -sS --max-time 5 -o "${snapshot}" -w '%{http_code}' \
+        rm -f "${headers}"
+        status="$(curl -sS --max-time 5 -D "${headers}" -o "${snapshot}" -w '%{http_code}' \
             "$(pull_metrics_url)" 2>/dev/null || true)"
         if [[ "${status}" == "200" ]]; then
-            normalize_pull_snapshot "${snapshot}" "${normalized}"
-            if [[ ! -f "${previous}" ]] || ! cmp -s "${normalized}" "${previous}"; then
-                cp -f "${normalized}" "${previous}"
-                if [[ -s "${normalized}" ]]; then
-                    window_count=$((window_count + 1))
-                    window_file="${window_dir}/window-${window_count}.metrics"
-                    cp -f "${normalized}" "${window_file}"
-                    window_files+=("${window_file}")
-                    merge_pull_windows "${file}" "${window_files[@]}"
-                fi
+            window_id="$(pull_window_id "${headers}")"
+            if [[ -z "${window_id}" ]]; then
+                log_err "pull metrics response has no X-Polaris-Metrics-Window-ID"
+                return 1
             fi
+            capture_pull_window "${RUN_DIR}" "${window_id}" "${snapshot}"
             if [[ -s "${file}" ]]; then
                 if [[ "${SCENARIO}" == "mixed" ]]; then
                     verify_result=0
@@ -1100,6 +1127,7 @@ poll_pull_metrics() {
                     verify_pull_metrics "${file}" > "${last_error}" 2>&1 || verify_result=$?
                 fi
                 if [[ "${verify_result}" -eq 0 ]]; then
+                    window_count="$(grep -c . "${RUN_DIR}/pull.window-ids")"
                     log_ok "pull metrics verified across ${window_count} window(s): $(pull_metrics_url)"
                     return 0
                 fi
@@ -1154,10 +1182,12 @@ poll_push_acceptance() {
             if {
                 jq -e '.callee_instance_type == "agent" and
                     (.gateway_status == 200 or .gateway_status == 202) and
-                    .sdk_context_id != "" and .batch_id != ""' "${agent_file}" &&
+                    .sdk_context_id != "" and .batch_id != "" and
+                    .gateway_receipt == .batch_id' "${agent_file}" &&
                     jq -e '.callee_instance_type == "mcp" and
                     (.gateway_status == 200 or .gateway_status == 202) and
-                    .sdk_context_id != "" and .batch_id != ""' "${mcp_file}"
+                    .sdk_context_id != "" and .batch_id != "" and
+                    .gateway_receipt == .batch_id' "${mcp_file}"
             } > "${last_error}" 2>&1; then
                 log_ok "Pushgateway accepted Agent and MCP batches"
                 return 0

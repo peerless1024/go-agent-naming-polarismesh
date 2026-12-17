@@ -192,7 +192,10 @@ func (p *relay) forward(ctx context.Context, headers http.Header, batch batchRec
 	receipt := resp.Header.Get(receiptHeader)
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusAccepted:
-		if receipt != "" && receipt != batch.BatchID {
+		if receipt == "" {
+			return http.StatusBadGateway, "", fmt.Errorf("upstream did not return a durable batch receipt")
+		}
+		if receipt != batch.BatchID {
 			return http.StatusBadGateway, "", fmt.Errorf("upstream returned a receipt for a different batch")
 		}
 		return resp.StatusCode, receipt, nil

@@ -80,10 +80,11 @@ func loadSDKConfig(opts options) (polarisconfig.Configuration, *polarisprom.Conf
 			return nil, nil, errors.New("push mode requires -pushgateway-address or POLARIS_PUSHGATEWAY_ADDRESS")
 		}
 		prom = &polarisprom.Config{
-			Type:          "push",
-			Address:       address,
-			Interval:      10 * time.Second,
-			ReportVersion: 2,
+			Type:                      "push",
+			Address:                   address,
+			Interval:                  10 * time.Second,
+			ReportVersion:             2,
+			PushGatewayBatchSemantics: true,
 		}
 	default:
 		return nil, nil, fmt.Errorf("unsupported -mode %q: use pull or push", opts.reportMode)
@@ -110,6 +111,9 @@ func validateReporter(prom *polarisprom.Config) error {
 	case "push":
 		if strings.TrimSpace(prom.Address) == "" {
 			return errors.New("set POLARIS_PUSHGATEWAY_ADDRESS to the Pushgateway origin")
+		}
+		if !prom.PushGatewayBatchSemantics {
+			return errors.New("push mode requires a Polaris Pushgateway with pushGatewayBatchSemantics=true")
 		}
 		return nil
 	default:

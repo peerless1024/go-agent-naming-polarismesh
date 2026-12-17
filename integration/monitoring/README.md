@@ -102,7 +102,8 @@ The cloud bundle requires:
 
 - `bash`, `curl`, `jq`, `awk`, `cmp`, and `ps`.
 - `unzip` when the bundle is a ZIP archive.
-- Network access to Polaris and a Pushgateway that accepts the existing v2 group paths.
+- Network access to Polaris and a Polaris Pushgateway with idempotent v2 batch
+  and completion-minute semantics.
 - No Go toolchain.
 
 The build machine requires:
@@ -169,6 +170,10 @@ The runner:
 6. Starts Pull capture, then runs the real monitoring caller.
 7. Captures each distinct `GET /metrics` window while the round is running,
    merges the covered windows, and verifies all call series.
+
+Each Pull response includes `X-Polaris-Metrics-Window-ID`. The runner uses
+that ID, rather than metric content, to distinguish repeated scrapes of one
+window from adjacent windows that happen to contain identical metrics.
 8. Stops the processes and removes the two owned services by default.
 
 Useful options:
@@ -401,7 +406,8 @@ The cloud host does not need a Go toolchain.
 The runner creates two Polaris services with a unique owner marker and starts
 the providers and the caller. Its loopback relay forwards the caller's actual
 v2 PUTs to the configured gateway. It records the original body and batch
-metadata in `push-receipts/` after the gateway returns HTTP 200 or 202.
+metadata in `push-receipts/` only after the gateway returns HTTP 200 or 202
+with `X-Polaris-Metrics-Accepted-Batch-ID` equal to the request batch ID.
 Duplicate batch IDs are recorded once. The raw records are retained for
 troubleshooting and are not parsed or asserted by the cloud runner.
 
@@ -412,8 +418,9 @@ PUT /metrics/job/polaris-client/callee_instance_type/agent
 PUT /metrics/job/polaris-client/callee_instance_type/mcp
 ```
 
-Each accepted response is HTTP 200 or 202. Optionally set
-`PUSHGATEWAY_TOKEN` to send a bearer token on forwarded PUTs.
+Each accepted response must be HTTP 200 or 202 with a matching durable batch
+receipt. A bare 200/202 from a standard Pushgateway is rejected. Optionally
+set `PUSHGATEWAY_TOKEN` to send a bearer token on forwarded PUTs.
 
 The cloud run passes after both acceptance markers exist:
 
@@ -423,8 +430,8 @@ push-mcp.accepted.json
 ```
 
 Each marker records the SDK context ID, batch ID, completion minute, gateway
-status, and an optional matching gateway receipt. The runner does not validate
-the Prometheus body in the cloud environment.
+status, and matching gateway receipt. The runner does not validate the
+Prometheus body in the cloud environment.
 
 Metric content is validated locally by `go test ./integration/monitoring`.
 `TestPushCallMetrics` parses the exact Prometheus text, checks all seven
@@ -561,7 +568,8 @@ Confirm:
 - The group paths are reachable and the gateway accepts PUT requests.
 - The SDK can write to it without authentication, or an authenticated proxy is
   used.
-- The two v2 group paths return HTTP 200 or 202 after the first push interval.
+- The two v2 group paths return HTTP 200 or 202 with a matching
+  `X-Polaris-Metrics-Accepted-Batch-ID` after the first push interval.
 - Inspect `push-relay.log` for forwarding and HTTP errors.
 
 ### Runner scripts fail inside the integration bundle
