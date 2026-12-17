@@ -54,6 +54,20 @@ const (
 		"and add calculates arithmetic."
 )
 
+// discoverChatTools bounds the complete initial MCP discovery, pool refresh,
+// connection, and tool listing with the example's startup timeout.
+func discoverChatTools(
+	ctx context.Context,
+	timeout time.Duration,
+	pool *adaptermcp.Pool,
+	consumer api.ConsumerAPI,
+	config adaptermcp.Config,
+) (*polaristoolset.ToolSet, error) {
+	discoverCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return polaristoolset.New(discoverCtx, pool, consumer, config)
+}
+
 // runChat runs the question-driven monitoring example. The process hosts an
 // LLM Agent with MCP tools discovered through Polaris, registers it over A2A,
 // and asks it questions through a local A2A caller backed by the same SDK
@@ -111,7 +125,7 @@ func runChat(
 		return fmt.Errorf("create MCP pool: %w", err)
 	}
 	defer func() { _ = pool.Close() }()
-	tools, err := polaristoolset.New(ctx, pool, consumer, mcpConfig)
+	tools, err := discoverChatTools(ctx, opts.timeout, pool, consumer, mcpConfig)
 	if err != nil {
 		return fmt.Errorf("discover MCP tools: %w", err)
 	}
@@ -369,7 +383,7 @@ func collectReply(ctx context.Context, events <-chan *event.Event) (string, erro
 				continue
 			}
 			if evt.Error != nil {
-			return "", fmt.Errorf("agent error: %s", evt.Error.Message)
+				return "", fmt.Errorf("agent error: %s", evt.Error.Message)
 			}
 			for _, choice := range evt.Choices {
 				if evt.IsPartial {

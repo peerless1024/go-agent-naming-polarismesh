@@ -49,5 +49,8 @@ resolve_binaries
 ensure_remote_resources
 write_runtime_config pull
 start_providers
+poll_pull_metrics &
+PULL_POLL_PID=$!
 start_caller
-poll_pull_metrics
+wait "${PULL_POLL_PID}"
+PULL_POLL_PID=""

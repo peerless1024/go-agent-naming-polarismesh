@@ -14,12 +14,16 @@ import (
 
 	adapteragent "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agent"
 	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
+	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 )
 
 var _ adapteragent.AgentCatalog
+var _ = adaptermcp.DefaultConfig
 
 func main() {
 	config := adapterconfig.DefaultConfig()
+	mcpConfig := adaptermcp.DefaultConfig()
 	fmt.Printf("tool=%s autoDiscovery.enabled=%t\n",
 		adapteragent.DiscoverAgentsToolName, config.AutoDiscovery.Enabled)
+	fmt.Printf("mcp.protocolVersion=%s\n", mcpConfig.ProtocolVersion)
 }

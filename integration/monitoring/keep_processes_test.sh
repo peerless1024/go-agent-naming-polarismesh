@@ -24,10 +24,23 @@ NAMESPACE=regression
 KEEP_PROCESSES=true
 KEEP_REMOTE=true
 CLEANUP_DONE=false
-mkdir -p "${RUN_DIR}"
+mkdir -p "${RUN_DIR}" "${scratch}/bin"
+
+printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'sleep 0.3' \
+    'exec "$@"' > "${scratch}/bin/nohup"
+chmod +x "${scratch}/bin/nohup"
+export PATH="${scratch}/bin:${PATH}"
+
+! process_command_matches sleep "bash ${scratch}/bin/nohup sleep 30"
+! process_command_matches sleep "nohup /bin/sleep 30"
+process_command_matches sleep "/bin/sleep 30"
+process_command_matches stub-caller "/usr/bin/env bash ${scratch}/stub-caller -trigger-addr 127.0.0.1:18080"
 
 start_process retained "${RUN_DIR}/retained.log" sleep 30
 retained_pid="${PROCESS_PIDS[0]}"
+process_command_matches sleep "${PROCESS_COMMANDS[0]}"
 
 (
     on_exit
@@ -82,6 +95,7 @@ TRIGGER_ADDR=127.0.0.1:18080
 CALLER_BIN="${stub_caller}"
 start_caller
 caller_pid="${PROCESS_PIDS[${#PROCESS_PIDS[@]} - 1]}"
+process_command_matches stub-caller "${PROCESS_COMMANDS[${#PROCESS_COMMANDS[@]} - 1]}"
 grep -Fq -- "-trigger-addr" "${scratch}/caller-args.txt"
 grep -Fxq -- "127.0.0.1:18080" "${scratch}/caller-args.txt"
 kill "${caller_pid}" 2>/dev/null || true

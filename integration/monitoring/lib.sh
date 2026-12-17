@@ -58,6 +58,7 @@ SCENARIO_CALLER_BIN=""
 PUSH_RELAY_BIN=""
 CLEANUP_DONE=false
 FINAL_RC=0
+PULL_POLL_PID=""
 
 PROCESS_PIDS=()
 PROCESS_ROLES=()
@@ -636,6 +637,22 @@ wait_for_mcp_contract() {
     die "timed out waiting for the MCP Service Contract: ${response}"
 }
 
+process_command_matches() {
+    local expected_name="$1"
+    local command="$2"
+    local token name found=false
+    local -a tokens=()
+    read -r -a tokens <<< "${command}"
+    for token in "${tokens[@]}"; do
+        name="${token##*/}"
+        [[ "${name}" == "nohup" ]] && return 1
+        if [[ "${name}" == "${expected_name}" ]]; then
+            found=true
+        fi
+    done
+    [[ "${found}" == "true" ]]
+}
+
 record_process() {
     local pid="$1"
     local role="$2"
@@ -655,6 +672,8 @@ start_process() {
     local role="$1"
     local log_file="$2"
     shift 2
+    [[ $# -gt 0 ]] || die "cannot start ${role}: command is required"
+    local expected_name="${1##*/}"
     local pid start_time command attempt
     if [[ "${KEEP_PROCESSES}" == "true" ]]; then
         (
@@ -671,11 +690,18 @@ start_process() {
     for attempt in $(seq 1 40); do
         start_time="$(ps -p "${pid}" -o lstart= 2>/dev/null | xargs || true)"
         command="$(ps -p "${pid}" -o command= 2>/dev/null | xargs || true)"
-        [[ -n "${start_time}" && -n "${command}" ]] && break
+        if [[ -n "${start_time}" && -n "${command}" ]] &&
+            process_command_matches "${expected_name}" "${command}"; then
+            break
+        fi
         sleep 0.05
     done
-    [[ -n "${start_time}" && -n "${command}" ]] ||
+    if [[ -z "${start_time}" || -z "${command}" ]] ||
+        ! process_command_matches "${expected_name}" "${command}"; then
+        kill "${pid}" 2>/dev/null || true
+        wait "${pid}" 2>/dev/null || true
         die "cannot record ${role} process identity"
+    fi
     record_process "${pid}" "${role}" "${log_file}" "${start_time}" "${command}"
     log_info "started ${role}: pid=${pid}"
 }
@@ -990,27 +1016,93 @@ pull_metrics_url() {
     printf 'http://127.0.0.1:%s/metrics\n' "${METRICS_PORT}"
 }
 
+normalize_pull_snapshot() {
+    local source="$1"
+    local output="$2"
+    grep '^upstream_rq_' "${source}" > "${output}" || true
+}
+
+merge_pull_windows() {
+    local output="$1"
+    shift
+    local temporary="${output}.tmp"
+    if [[ $# -eq 0 ]]; then
+        : > "${output}"
+        return 0
+    fi
+    awk '
+        /^upstream_rq_/ {
+            value = $NF
+            key = substr($0, 1, length($0) - length(value) - 1)
+            name = key
+            sub(/\{.*/, "", name)
+            if (!(key in values)) {
+                values[key] = value
+                names[key] = name
+                keys[++count] = key
+            } else if (name == "upstream_rq_max_timeout") {
+                if (value > values[key]) {
+                    values[key] = value
+                }
+            } else if (name == "upstream_rq_min_timeout") {
+                if (value < values[key]) {
+                    values[key] = value
+                }
+            } else {
+                values[key] += value
+            }
+        }
+        END {
+            for (i = 1; i <= count; i++) {
+                printf "%s %.17g\n", keys[i], values[keys[i]]
+            }
+        }
+    ' "$@" > "${temporary}"
+    mv -f "${temporary}" "${output}"
+}
+
 poll_pull_metrics() {
-    local timeout_seconds deadline status file last_error verify_result
+    local timeout_seconds deadline status file snapshot normalized previous last_error verify_result
+    local window_dir window_file window_count=0
+    local -a window_files=()
     timeout_seconds="$(duration_seconds "${VERIFY_TIMEOUT}")"
     deadline=$((SECONDS + timeout_seconds))
     file="${RUN_DIR}/pull.metrics"
+    snapshot="${RUN_DIR}/pull.snapshot"
+    normalized="${RUN_DIR}/pull.v2.snapshot"
+    previous="${RUN_DIR}/pull.previous"
+    window_dir="${RUN_DIR}/pull.windows"
     last_error="${RUN_DIR}/pull.verify.log"
+    mkdir -p "${window_dir}"
+    : > "${file}"
     : > "${last_error}"
     while ((SECONDS < deadline)); do
-        status="$(curl -sS --max-time 5 -o "${file}" -w '%{http_code}' \
+        status="$(curl -sS --max-time 5 -o "${snapshot}" -w '%{http_code}' \
             "$(pull_metrics_url)" 2>/dev/null || true)"
         if [[ "${status}" == "200" ]]; then
-            if [[ "${SCENARIO}" == "mixed" ]]; then
-                verify_result=0
-                verify_mixed_pull_metrics "${file}" > "${last_error}" 2>&1 || verify_result=$?
-            else
-                verify_result=0
-                verify_pull_metrics "${file}" > "${last_error}" 2>&1 || verify_result=$?
+            normalize_pull_snapshot "${snapshot}" "${normalized}"
+            if [[ ! -f "${previous}" ]] || ! cmp -s "${normalized}" "${previous}"; then
+                cp -f "${normalized}" "${previous}"
+                if [[ -s "${normalized}" ]]; then
+                    window_count=$((window_count + 1))
+                    window_file="${window_dir}/window-${window_count}.metrics"
+                    cp -f "${normalized}" "${window_file}"
+                    window_files+=("${window_file}")
+                    merge_pull_windows "${file}" "${window_files[@]}"
+                fi
             fi
-            if [[ "${verify_result}" -eq 0 ]]; then
-                log_ok "pull metrics verified: $(pull_metrics_url)"
-                return 0
+            if [[ -s "${file}" ]]; then
+                if [[ "${SCENARIO}" == "mixed" ]]; then
+                    verify_result=0
+                    verify_mixed_pull_metrics "${file}" > "${last_error}" 2>&1 || verify_result=$?
+                else
+                    verify_result=0
+                    verify_pull_metrics "${file}" > "${last_error}" 2>&1 || verify_result=$?
+                fi
+                if [[ "${verify_result}" -eq 0 ]]; then
+                    log_ok "pull metrics verified across ${window_count} window(s): $(pull_metrics_url)"
+                    return 0
+                fi
             fi
         fi
         sleep 1
@@ -1193,6 +1285,12 @@ on_exit() {
         exit "${rc}"
     fi
     CLEANUP_DONE=true
+
+    if [[ -n "${PULL_POLL_PID}" ]] && kill -0 "${PULL_POLL_PID}" 2>/dev/null; then
+        kill "${PULL_POLL_PID}" 2>/dev/null || true
+        wait "${PULL_POLL_PID}" 2>/dev/null || true
+    fi
+    PULL_POLL_PID=""
 
     if [[ "${KEEP_PROCESSES}" == "true" ]]; then
         KEEP_REMOTE=true

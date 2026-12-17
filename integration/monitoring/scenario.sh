@@ -101,6 +101,35 @@ start_scenario_caller() {
     fi
 }
 
+duration_relation_matches() {
+    local sum="$1"
+    local max="$2"
+    local min="$3"
+    local mode="$4"
+    # SDK exports integer nanoseconds as decimal milliseconds. One nanosecond
+    # is 0.000001 ms, which covers binary conversion error without masking a
+    # real duration difference.
+    awk -v sum="${sum}" -v max="${max}" -v min="${min}" -v mode="${mode}" \
+        -v epsilon=0.000001 '
+        function abs(value) { return value < 0 ? -value : value }
+        BEGIN {
+            if ((min + 0) <= 0) {
+                exit 1
+            }
+            if (mode == "single") {
+                exit !(abs((sum + 0) - (max + 0)) <= epsilon &&
+                    abs((max + 0) - (min + 0)) <= epsilon)
+            }
+            if (mode == "multi") {
+                exit !(((max + 0) - (min + 0)) > epsilon &&
+                    ((sum + 0) - (max + 0)) > epsilon &&
+                    (sum + 0) + epsilon >= ((max + 0) + (min + 0)))
+            }
+            exit 1
+        }
+    '
+}
+
 verify_series_counts() {
     local file="$1"
     local service="$2"
@@ -142,26 +171,13 @@ verify_series_counts() {
 
     case "${duration_mode}" in
         single)
-            awk -v sum="${sum}" -v max="${max}" -v min="${min}" '
-                BEGIN {
-                    exit !((min + 0) > 0 &&
-                        (sum + 0) == (max + 0) &&
-                        (max + 0) == (min + 0))
-                }
-            ' || {
+            duration_relation_matches "${sum}" "${max}" "${min}" single || {
                 log_err "single-call duration mismatch for ${service}/${method}/${tool}: sum=${sum} max=${max} min=${min}"
                 return 1
             }
             ;;
         multi)
-            awk -v sum="${sum}" -v max="${max}" -v min="${min}" '
-                BEGIN {
-                    exit !((min + 0) > 0 &&
-                        (max + 0) > (min + 0) &&
-                        (sum + 0) > (max + 0) &&
-                        (sum + 0) >= ((max + 0) + (min + 0)))
-                }
-            ' || {
+            duration_relation_matches "${sum}" "${max}" "${min}" multi || {
                 log_err "multi-call duration mismatch for ${service}/${method}/${tool}: sum=${sum} max=${max} min=${min}"
                 return 1
             }

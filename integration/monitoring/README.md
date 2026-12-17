@@ -94,13 +94,13 @@ and minimum duration series.
 Local pull verification requires:
 
 - Go 1.21 or newer.
-- `bash`, `curl`, `jq`, `awk`, and `ps`.
+- `bash`, `curl`, `jq`, `awk`, `cmp`, and `ps`.
 - Network access to Polaris Discovery gRPC and Console HTTP.
 - A Polaris deployment that supports AgentCard and MCP Service Contract.
 
 The cloud bundle requires:
 
-- `bash`, `curl`, `jq`, `awk`, and `ps`.
+- `bash`, `curl`, `jq`, `awk`, `cmp`, and `ps`.
 - `unzip` when the bundle is a ZIP archive.
 - Network access to Polaris and a Pushgateway that accepts the existing v2 group paths.
 - No Go toolchain.
@@ -166,8 +166,9 @@ The runner:
 3. Starts one real Agent B and one real MCP Server on loopback.
 4. Waits for one healthy instance of each service.
 5. Verifies the MCP Service Contract exposes `get_weather` and `add`.
-6. Runs the real monitoring caller.
-7. Polls the caller's `GET /metrics` endpoint and verifies all call series.
+6. Starts Pull capture, then runs the real monitoring caller.
+7. Captures each distinct `GET /metrics` window while the round is running,
+   merges the covered windows, and verifies all call series.
 8. Stops the processes and removes the two owned services by default.
 
 Useful options:
@@ -203,8 +204,9 @@ The scenario performs:
 - One MCP `search` HTTP 403 and one MCP `search` HTTP 503.
 - One MCP `lookup` call that returns HTTP 200 with `isError=true`.
 
-Pull verification expects exactly eight series and 56 samples. The two
-multi-call success groups must satisfy:
+Pull verification expects exactly eight series and 56 samples after merging
+the windows covered by the round. The two multi-call success groups must
+satisfy:
 
 ```text
 upstream_rq_timeout > upstream_rq_max_timeout
@@ -213,10 +215,13 @@ upstream_rq_timeout >= upstream_rq_max_timeout + upstream_rq_min_timeout
 ```
 
 Single-call groups must report equal total, maximum, and minimum duration.
+Duration comparisons allow one nanosecond (`0.000001` ms) for the decimal
+conversion from integer nanoseconds.
 
 ### Pull Pass Criteria
 
-The pull endpoint must contain exactly four call series and 28 call samples:
+The merged pull result must contain exactly four call series and 28 call
+samples:
 
 | Instance type | Method | Tool | Result |
 | --- | --- | --- | --- |
@@ -308,7 +313,7 @@ after the dependency pins in `go.mod` change.
 unzip go-agent-naming-monitoring-linux-amd64.zip
 cd go-agent-naming-monitoring
 cat PACKAGE-INFO.txt
-command -v bash curl jq awk ps
+command -v bash curl jq awk cmp ps
 ```
 
 The cloud host does not need a Go toolchain.

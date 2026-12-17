@@ -88,13 +88,13 @@ upstream_rq_min_timeout 20
 本地 Pull 验证需要：
 
 - Go 1.21 或更新版本。
-- `bash`、`curl`、`jq`、`awk` 和 `ps`。
+- `bash`、`curl`、`jq`、`awk`、`cmp` 和 `ps`。
 - 可访问 Polaris Discovery gRPC 和 Console HTTP。
 - Polaris 支持 AgentCard 和 MCP Service Contract。
 
 云端物料包需要：
 
-- `bash`、`curl`、`jq`、`awk` 和 `ps`。
+- `bash`、`curl`、`jq`、`awk`、`cmp` 和 `ps`。
 - ZIP 包需要 `unzip`。
 - 可访问 Polaris 和支持现有 v2 分组路径的 Pushgateway。
 - 不需要 Go 工具链。
@@ -155,8 +155,9 @@ POLARIS_SERVER=<polaris-host> \
 3. 在 loopback 启动一个真实 Agent B 和一个真实 MCP Server。
 4. 等待两个服务各出现一个健康实例。
 5. 验证 MCP Service Contract 暴露 `get_weather` 和 `add`。
-6. 运行真实 monitoring caller。
-7. 轮询主调端 `GET /metrics` 并验证全部调用序列。
+6. 先启动 Pull 抓取，再运行真实 monitoring caller。
+7. 在调用进行期间捕获主调端 `GET /metrics` 的每个不同窗口，合并本轮覆盖的窗口后
+   验证全部调用序列。
 8. 默认停止进程并删除两个归属服务。
 
 常用参数：
@@ -191,7 +192,8 @@ POLARIS_SERVER=<polaris-host> \
 - 一次 MCP `search` HTTP 403 和一次 MCP `search` HTTP 503。
 - 一次 MCP `lookup`，HTTP 200 但返回 `isError=true`。
 
-Pull 验证要求精确得到 8 组序列和 56 个样本。两个多调用成功组必须满足：
+Pull 验证在合并本轮覆盖的窗口后，要求精确得到 8 组序列和 56 个样本。两个多调用
+成功组必须满足：
 
 ```text
 upstream_rq_timeout > upstream_rq_max_timeout
@@ -200,10 +202,11 @@ upstream_rq_timeout >= upstream_rq_max_timeout + upstream_rq_min_timeout
 ```
 
 单调用组的总耗时、最大耗时和最小耗时必须相等。
+耗时比较允许 1 纳秒（`0.000001` 毫秒）的误差，用于覆盖整数纳秒到小数毫秒的转换。
 
 ### Pull 通过标准
 
-Pull endpoint 必须精确包含 4 组调用序列和 28 个调用样本：
+合并后的 Pull 结果必须精确包含 4 组调用序列和 28 个调用样本：
 
 | 实例类型 | 方法 | Tool | 结果 |
 | --- | --- | --- | --- |
@@ -292,7 +295,7 @@ integration/monitoring/.build/dist/
 unzip go-agent-naming-monitoring-linux-amd64.zip
 cd go-agent-naming-monitoring
 cat PACKAGE-INFO.txt
-command -v bash curl jq awk ps
+command -v bash curl jq awk cmp ps
 ```
 
 云端主机不需要 Go 工具链。

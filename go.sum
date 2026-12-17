@@ -124,8 +124,6 @@ github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7 h1:r2wAgfa
 github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7/go.mod h1:syEibFDtCT4MqE6gbgXnCMsOOY7CMAajlnDIs4mZtDY=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3 h1:8M5xS9WqUi0tWKvCzDca/qPb2otYdDQQTbHbqi8FBIY=
 github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3/go.mod h1:99CiMuw358i5qqoQ5pRGe8JBRRsf45oUBfTRgHnWn2Q=
-github.com/peerless1024/trpc-mcp-go v0.0.0-20261216092958-0a7ae84a2594 h1:M3yyEoky9G64ryh3iUt1ma/ZtsgBGV63XThQH6my0Ss=
-github.com/peerless1024/trpc-mcp-go v0.0.0-20261216092958-0a7ae84a2594/go.mod h1:OT6rLglkdaQ17D2T1Y87Y/ckItzdsEldDbw7dHAbGEA=
 github.com/perimeterx/marshmallow v1.1.5 h1:a2LALqQ1BlHM8PZblsDdidgv1mWi1DgC2UmX50IvK2s=
 github.com/perimeterx/marshmallow v1.1.5/go.mod h1:dsXbUu8CRzfYP5a87xpp0xq9S3u0Vchtcl8we9tYaXw=
 github.com/pierrec/lz4/v4 v4.1.21 h1:yOVMLb6qSIDP67pl/5F7RepeKYu/VmTyEXvuMI5d9mQ=
@@ -266,6 +264,8 @@ trpc.group/trpc-go/trpc-agent-go v1.13.0 h1:n2boc8ZVLfcefrqtgJFO4IP43ExdnuXMj76N
 trpc.group/trpc-go/trpc-agent-go v1.13.0/go.mod h1:EjRAYkzjeQfW/Xhhwd/k96dRNZ//EPOsIMtMWSuQ39A=
 trpc.group/trpc-go/trpc-go v1.1.0 h1:6sNf1LajYFX2OyqvBwcBUt495dQwbf5hqBBP2ehz7j0=
 trpc.group/trpc-go/trpc-go v1.1.0/go.mod h1:Od1rMygUFVl2BhcGhqbAFbdlFs2HK0ghCGYThRg3y4E=
+trpc.group/trpc-go/trpc-mcp-go v0.0.21-0.20261216110200-917cbba41c25 h1:DVWM1yDLU9j4lpz9Ia49HH20p+kzp37H0fllVR9VAtQ=
+trpc.group/trpc-go/trpc-mcp-go v0.0.21-0.20261216110200-917cbba41c25/go.mod h1:OT6rLglkdaQ17D2T1Y87Y/ckItzdsEldDbw7dHAbGEA=
 trpc.group/trpc-go/trpc-naming-polarismesh v1.1.0 h1:BnaJSDAspC3VxEddfMYJq4wBS4isavATQmNNigNL728=
 trpc.group/trpc-go/trpc-naming-polarismesh v1.1.0/go.mod h1:Mvl8teQlJc2o0wEwFm1oP+JRr87hp7Hx/5KhNwSZLfI=
 trpc.group/trpc/trpc-protocol/pb/go/trpc v1.0.0 h1:rMtHYzI0ElMJRxHtT5cD99SigFE6XzKK4PFtjcwokI0=

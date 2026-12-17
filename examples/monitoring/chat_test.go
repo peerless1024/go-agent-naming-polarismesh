@@ -18,11 +18,23 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/polarismesh/polaris-go/api"
+	polarismodel "github.com/polarismesh/polaris-go/pkg/model"
 	"github.com/stretchr/testify/require"
 	"trpc.group/trpc-go/trpc-agent-go/event"
 	"trpc.group/trpc-go/trpc-agent-go/model"
+	adaptermcp "trpc.group/trpc-go/trpc-agent-naming-polarismesh/mcp"
 )
+
+type unavailableConsumer struct {
+	api.ConsumerAPI
+}
+
+func (unavailableConsumer) GetInstances(*api.GetInstancesRequest) (*polarismodel.InstancesResponse, error) {
+	return nil, errors.New("MCP service is unavailable")
+}
 
 type stubAnswerer struct {
 	questions []string
@@ -63,6 +75,18 @@ func TestChatHandlerAnswersQuestions(t *testing.T) {
 
 	recorder = chatCall(handler, http.MethodGet, "/healthz", "", "")
 	require.Equal(t, http.StatusOK, recorder.Code)
+}
+
+func TestDiscoverChatToolsHonorsStartupTimeout(t *testing.T) {
+	config := adaptermcp.DefaultConfig()
+	config.Timeout = time.Second
+	started := time.Now()
+	_, err := discoverChatTools(
+		context.Background(), 50*time.Millisecond,
+		new(adaptermcp.Pool), unavailableConsumer{}, config,
+	)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), time.Second)
 }
 
 func TestChatHandlerRejectsInvalidRequests(t *testing.T) {

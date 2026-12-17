@@ -6,8 +6,6 @@ replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go
 
 replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261215090810-05a450946db7
 
-replace trpc.group/trpc-go/trpc-mcp-go => github.com/peerless1024/trpc-mcp-go v0.0.0-20261216092958-0a7ae84a2594
-
 require (
 	github.com/google/uuid v1.6.0
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
@@ -21,7 +19,7 @@ require (
 	trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20260813112030-aed2c1f02f9c
 	trpc.group/trpc-go/trpc-agent-go v1.13.0
 	trpc.group/trpc-go/trpc-go v1.1.0
-	trpc.group/trpc-go/trpc-mcp-go v0.0.21-0.20261210104609-ffa8e8710e63
+	trpc.group/trpc-go/trpc-mcp-go v0.0.21-0.20261216110200-917cbba41c25
 	trpc.group/trpc-go/trpc-naming-polarismesh v1.1.0
 )
 

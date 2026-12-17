@@ -89,6 +89,12 @@ jobs:
             bash -n "$script"
           done < <(find examples integration -type f -name '*.sh' -print)
 
+      - name: Run monitoring shell regressions
+        run: |
+          bash integration/monitoring/pull_windows_test.sh
+          bash integration/monitoring/cleanup_test.sh
+          bash integration/monitoring/keep_processes_test.sh
+
       - name: Upload coverage
         uses: codecov/codecov-action@v4
         continue-on-error: true
