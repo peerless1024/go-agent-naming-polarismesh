@@ -13,6 +13,7 @@ remote Polaris deployment.
 | [mcp](./mcp) | Polaris, loopback MCP | MCP metadata, Service Contract, discovery, Pool tool call |
 | [skill](./skill) | Polaris Skill data plane, loopback A2A | Publish, install, repository assembly, `skill_load` model injection |
 | [a2a-agentcard](./a2a-agentcard) | Polaris, loopback A2A | Registered Agent A calls two versioned Agent B instances; the provider's default mode validates the Polaris AI Registry AgentCard 1.0/0.3 multi-protocol enhancement |
+| [a2a-v0](./a2a-v0) | Polaris, loopback A2A v0.2.5 | AgentCard 0.2.5 interface selection, v0 `message/send` / `message/stream`, completion reporting, and Pull metric accuracy |
 | [monitoring](./monitoring) | Loopback fixtures only | Pull metric accuracy and successful Push delivery for A2A and MCP calls |
 
 ## Case Documentation
@@ -24,9 +25,10 @@ and verification method:
 - [mcp/test.md](./mcp/test.md)
 - [skill/test.md](./skill/test.md)
 - [a2a-agentcard/test.md](./a2a-agentcard/test.md)
+- [a2a-v0/test.md](./a2a-v0/test.md)
 - [monitoring/test.md](./monitoring/test.md)
 
-The A2A, A2A AgentCard, and Skill suites use deterministic or scripted
+The A2A, A2A v0, A2A AgentCard, and Skill suites use deterministic or scripted
 models, not an external LLM. The MCP suite calls the MCP tool directly through
 the adapter Pool. No LLM API key is required.
 
@@ -207,7 +209,7 @@ bash integration/verify_auto_discovery.sh \
 # Or retain selected suites:
 bash integration/run_retained.sh \
   --run-id cloud-inspect-01 \
-  --suite=a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard
+  --suite=a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard,a2a-v0
 
 # Package logs for return to the local machine:
 bash integration/pack-logs.sh --run-id cloud-verify-01
@@ -260,7 +262,7 @@ available for inspection after the assertions pass:
 POLARIS_SERVER=your-polaris-host \
   bash integration/run_retained.sh \
   --run-id inspect-01 \
-  --suite=a2a,a2a-auto-discovery,a2a-agentcard,skill
+  --suite=a2a,a2a-auto-discovery,a2a-agentcard,a2a-v0,skill
 ```
 
 Each selected suite runs in a detached process and blocks in keep mode after

@@ -12,6 +12,7 @@
 | [mcp](./mcp) | 北极星、loopback MCP | MCP metadata、Service Contract、发现、Pool 工具调用 |
 | [skill](./skill) | 北极星 Skill 数据面、loopback A2A | 发布、安装、Repository、`skill_load` 注入模型请求 |
 | [a2a-agentcard](./a2a-agentcard) | 北极星、loopback A2A | 已注册 Agent A 调用两个版本的 Agent B；Provider 默认模式验证北极星 AI 注册中心的 AgentCard 1.0/0.3 多协议增强 |
+| [a2a-v0](./a2a-v0) | 北极星、loopback A2A v0.2.5 | AgentCard 0.2.5 接口选择、v0 `message/send` / `message/stream`、完成上报和 Pull 指标准确性 |
 | [monitoring](./monitoring) | 仅回环测试服务 | A2A、MCP 的 Pull 数值准确性和 Push 推送成功 |
 
 ## 用例文档
@@ -22,9 +23,10 @@
 - [mcp/test.zh_CN.md](./mcp/test.zh_CN.md)
 - [skill/test.zh_CN.md](./skill/test.zh_CN.md)
 - [a2a-agentcard/test.zh_CN.md](./a2a-agentcard/test.zh_CN.md)
+- [a2a-v0/test.zh_CN.md](./a2a-v0/test.zh_CN.md)
 - [monitoring/test.zh_CN.md](./monitoring/test.zh_CN.md)
 
-`a2a`、`a2a-agentcard` 和 `skill` 使用确定性或脚本化模型，不需要外部
+`a2a`、`a2a-v0`、`a2a-agentcard` 和 `skill` 使用确定性或脚本化模型，不需要外部
 LLM；`mcp` 直接通过适配层 Pool 调用 MCP 工具。因此整套测试不需要 LLM API key。
 
 ## 前置条件
@@ -192,7 +194,7 @@ bash integration/verify_auto_discovery.sh \
 # 或保留指定套件：
 bash integration/run_retained.sh \
   --run-id cloud-inspect-01 \
-  --suite=a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard
+  --suite=a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard,a2a-v0
 
 # 打包日志回传本地分析：
 bash integration/pack-logs.sh --run-id cloud-verify-01
@@ -239,7 +241,7 @@ stdout/stderr 和 Polaris SDK 日志，`polaris/` 保存已持久化的 LocalCac
 POLARIS_SERVER=your-polaris-host \
   bash integration/run_retained.sh \
   --run-id inspect-01 \
-  --suite=a2a,a2a-auto-discovery,a2a-agentcard,skill
+  --suite=a2a,a2a-auto-discovery,a2a-agentcard,a2a-v0,skill
 ```
 
 每个选中的套件在独立分离进程中运行，断言成功后进入 keep 模式并保持阻塞。

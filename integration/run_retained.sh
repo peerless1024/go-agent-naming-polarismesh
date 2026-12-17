@@ -21,7 +21,7 @@ Options:
   --namespace=name       Polaris namespace (default go-agent-naming-e2e)
   --suite=list           Comma-separated suites to start:
                          a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard,
-                         agentcard-10,agentcard-03,agentcard-noserve
+                         a2a-v0,agentcard-10,agentcard-03,agentcard-noserve
   --start-timeout=secs   Wait for each suite to print its KEEP marker
   --bin-dir=DIR          Use prebuilt integration binaries
   -h, --help             Show this help
@@ -69,7 +69,7 @@ fi
     BIN_DIR="${ROOT_DIR}/integration/bin/${host_os}-${host_arch}"
 [[ "${BIN_DIR}" == /* ]] || BIN_DIR="${ROOT_DIR}/${BIN_DIR}"
 for binary in a2a.test a2a-auto-discovery.test mcp.test skill.test a2a-agentcard.test \
-    agentcard-provider agentcard-client; do
+    a2a-v0.test agentcard-provider agentcard-client; do
     if [[ ! -x "${BIN_DIR}/${binary}" ]]; then
         echo "binary not found or not executable: ${BIN_DIR}/${binary}; run make -C integration build" >&2
         exit 2
@@ -296,6 +296,8 @@ start mcp -run '^TestMCPMetadataContractDiscoveryAndPool$'
 start skill
 start a2a-agentcard \
     -run '^TestA2AAgentCardExampleAcrossProcesses$'
+start a2a-v0 \
+    -run '^TestA2AV02RegistrationDiscoveryCallAndPullMonitoring$'
 start agentcard-10 \
     -run '^TestAgentCardMultiProtocolProvider$/^schema-10$'
 start agentcard-03 \

@@ -154,6 +154,7 @@ if [[ -n "${RUN_ID}" ]]; then
     cleanup_add_service "gan-e2e-${RUN_ID}-agentcard-10"
     cleanup_add_service "gan-e2e-${RUN_ID}-agentcard-03"
     cleanup_add_service "gan-e2e-${RUN_ID}-agentcard-noserve"
+    cleanup_add_service "gan-e2e-${RUN_ID}-a2a-v0"
     cleanup_add_skill "gan-e2e-${RUN_ID}-skill"
 fi
 

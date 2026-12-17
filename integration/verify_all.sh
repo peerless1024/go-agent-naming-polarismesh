@@ -108,7 +108,7 @@ fi
     exit 2
 }
 for binary in a2a.test a2a-auto-discovery.test mcp.test skill.test \
-    a2a-agentcard.test monitoring.test harness.test agentcard-provider agentcard-client; do
+    a2a-agentcard.test a2a-v0.test monitoring.test harness.test agentcard-provider agentcard-client; do
     [[ -x "${BIN_DIR}/${binary}" ]] || {
         printf 'binary not found or not executable: %s\n' "${BIN_DIR}/${binary}" >&2
         exit 2
@@ -187,7 +187,7 @@ fi
     status=0
     sdk_discovery_ran=false
     for binary in a2a.test a2a-auto-discovery.test mcp.test skill.test \
-        a2a-agentcard.test monitoring.test harness.test; do
+        a2a-agentcard.test a2a-v0.test monitoring.test harness.test; do
         suite="${binary%.test}"
         list_dir="${RUN_DIR}/${suite}/_list"
         mkdir -p "${list_dir}"

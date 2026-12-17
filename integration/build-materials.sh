@@ -202,6 +202,7 @@ required_files=(
     "${binary_rel}/mcp.test"
     "${binary_rel}/skill.test"
     "${binary_rel}/a2a-agentcard.test"
+    "${binary_rel}/a2a-v0.test"
     "${binary_rel}/monitoring.test"
     "${binary_rel}/harness.test"
     "${binary_rel}/agentcard-provider"
