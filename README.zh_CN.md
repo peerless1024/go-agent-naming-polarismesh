@@ -34,7 +34,7 @@ Server、Service Contract、Client Pool 和 Watch。
 - Go 1.21 或更新版本
 - tRPC-Agent-Go v1.13.0 或更新版本
 - tRPC-Go v1.1.0 或更新版本
-- A2A v1 与 `trpc-a2a-go/v2`
+- A2A 0.2.x 与 A2A v1，对应 `trpc-a2a-go` / `trpc-a2a-go/v2`
 - 支持动态 `MetadataProvider` 的 `go-naming-polarismesh`
 - 使用可选 `mcp/` 包时需要 `trpc-mcp-go` v0.0.21-0.20261216110200-917cbba41c25
 
@@ -267,6 +267,7 @@ Go 使用主模块的 `replace` 指令。下游使用当前分支的 Agent 适�
 可在自己的 `go.mod` 中使用相同版本。
 
 ```go
+replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261217094532-885dac30c458
 replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
 replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
 ```
@@ -449,11 +450,11 @@ New -> Prepare -> Serve -> 停止服务 -> Runtime.Close
 
 ## 开发
 
-本功能分支在 `go.mod` 中通过两条远程 `replace` 固定 `trpc-a2a-go/v2` 完成观测和
+本功能分支在 `go.mod` 中通过三条远程 `replace` 固定 A2A 0.2.x/v1 完成观测和
 polaris-go v2 指标。MCP 请求方法 context 已包含在 `require` 指定的上游
 `trpc-mcp-go` 版本中，无需 MCP `replace`。对应的上游版本发布前，下游应用使用本分支时
-需把这两条 `replace` 复制到自己的 `go.mod` 或 `go.work`。联调尚未发布的修复时，
-在临时 `go.work` 中用 `use` 指定适配器，再把两个模块分别 `replace` 到本地工作区，
+需把这三条 `replace` 复制到自己的 `go.mod` 或 `go.work`。联调尚未发布的修复时，
+在临时 `go.work` 中用 `use` 指定适配器，再把三个模块分别 `replace` 到本地工作区，
 或通过 `-modfile` 使用带同样替换的适配器 `go.mod` 副本。Push 联调需同时使用支持
 该协议的 v2 网关。
 

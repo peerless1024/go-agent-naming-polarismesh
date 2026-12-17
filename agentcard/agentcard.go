@@ -447,8 +447,10 @@ func ValidateConsumerBinding(protocolBinding string) error {
 	)
 }
 
-// SelectConsumableInterface returns the first interface the fixed A2A v1
-// client can call. It never normalizes a 0.3 card into a 1.0 interface.
+// SelectConsumableInterface returns the first interface supported by the fixed
+// A2A clients: v0.2.x JSON-RPC interfaces use the v0 client and v1.0.x
+// interfaces use the v2 client. It never normalizes a 0.3 card into a 1.0
+// interface.
 func SelectConsumableInterface(
 	card a2aprotocolserver.AgentCard,
 	a2aVersion SchemaVersion,
@@ -467,6 +469,10 @@ func SelectConsumableInterface(
 			!strings.EqualFold(item.ProtocolBinding, a2aprotocol.ProtocolBindingHTTPJSON) {
 			continue
 		}
+		if IsV0ProtocolVersion(item.ProtocolVersion) &&
+			!strings.EqualFold(item.ProtocolBinding, a2aprotocol.ProtocolBindingJSONRPC) {
+			continue
+		}
 		if consumableProtocolVersion(item.ProtocolVersion, a2aVersion) {
 			return item, nil
 		}
@@ -474,28 +480,49 @@ func SelectConsumableInterface(
 	return a2aprotocol.AgentInterface{}, adaptererrors.ErrNoAvailableInstance
 }
 
+// IsV0ProtocolVersion reports whether version selects the A2A v0.2.x client.
+func IsV0ProtocolVersion(version string) bool {
+	major, minor, ok := parseProtocolVersion(version)
+	return ok && major == 0 && minor == 2
+}
+
 func consumableProtocolVersion(version string, a2aVersion SchemaVersion) bool {
 	version = strings.TrimSpace(version)
 	if version == "" {
-		// A 1.0 card may omit the per-interface wire version; the fixed client
-		// still sends A2A 1.0. A 0.3 card does not provide that guarantee.
+		// A 1.0 card may omit the per-interface wire version; the fixed v2
+		// client still sends A2A 1.0. A 0.3 card does not provide that guarantee.
 		return a2aVersion == SchemaVersionV10
+	}
+	major, minor, ok := parseProtocolVersion(version)
+	if !ok {
+		return false
+	}
+	if major == 0 && minor == 2 {
+		return true
+	}
+	return major == 1 && minor == 0
+}
+
+func parseProtocolVersion(version string) (major, minor int, ok bool) {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return 0, 0, false
 	}
 	parts := strings.Split(version, ".")
 	if len(parts) < 2 || len(parts) > 3 {
-		return false
+		return 0, 0, false
 	}
 	major, majorErr := strconv.Atoi(parts[0])
 	minor, minorErr := strconv.Atoi(parts[1])
-	if majorErr != nil || minorErr != nil {
-		return false
+	if majorErr != nil || minorErr != nil || major < 0 || minor < 0 {
+		return 0, 0, false
 	}
 	if len(parts) == 3 {
 		if _, patchErr := strconv.ParseUint(parts[2], 10, 32); patchErr != nil {
-			return false
+			return 0, 0, false
 		}
 	}
-	return major == 1 && minor == 0
+	return major, minor, true
 }
 
 // Endpoint returns the normalized request URL for an interface.

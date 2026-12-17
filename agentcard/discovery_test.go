@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	adaptererrors "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/errors"
 )
 
 func TestDiscoveredCardPreservesSupportedFields(t *testing.T) {
@@ -64,6 +65,7 @@ func TestDiscoveredInterfaceVersionValidation(t *testing.T) {
 		{"1.0.x", false}, {"1.0.-1", false}, {"1", false}, {"1.0.0.0", false},
 		{"0.3", false}, {"2.0", false}, {"1.1", false},
 		{"1.0", true}, {"1.0.0", true}, {"1.0.7", true}, {"", true},
+		{"0.2.5", true}, {"0.2.0", true}, {"0.2", true},
 	} {
 		t.Run(test.version, func(t *testing.T) {
 			raw := `{"name":"customer-agent","version":"1.2.3","supportedInterfaces":[{"url":"http://127.0.0.1:18080/a2a","protocolBinding":"JSONRPC","protocolVersion":"` + test.version + `"}]}`
@@ -82,4 +84,38 @@ func TestDiscoveredInterfaceVersionValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDiscoveredV025AgentCardSelectsV0Client(t *testing.T) {
+	raw := `{
+		"name": "customer-agent",
+		"description": "legacy customer agent",
+		"version": "1.2.3",
+		"url": "http://127.0.0.1:18080/a2a",
+		"preferredTransport": "JSONRPC",
+		"protocolVersion": "0.2.5",
+		"capabilities": {"streaming": true},
+		"defaultInputModes": ["text/plain"],
+		"defaultOutputModes": ["text/plain"],
+		"skills": [{"id": "answer", "name": "answer", "description": "answer", "tags": ["support"]}]
+	}`
+	metadata := map[string]string{
+		MetadataAgentName: "customer-agent", MetadataAgentCard: raw, MetadataA2AVersion: "0.3",
+	}
+	_, card, err := ParseAgentInstanceMetadata(metadata)
+	require.NoError(t, err)
+	require.Equal(t, "0.2.5", card.SupportedInterfaces[0].ProtocolVersion)
+	require.True(t, IsV0ProtocolVersion(card.SupportedInterfaces[0].ProtocolVersion))
+	selected, err := SelectConsumableInterface(card, SchemaVersionV03, "JSONRPC")
+	require.NoError(t, err)
+	require.Equal(t, "0.2.5", selected.ProtocolVersion)
+	require.Equal(t, "JSONRPC", selected.ProtocolBinding)
+	require.Equal(t, "http://127.0.0.1:18080/a2a", selected.URL)
+
+	_, err = SelectConsumableInterface(card, SchemaVersionV03, "HTTP+JSON")
+	require.ErrorIs(t, err, adaptererrors.ErrNoAvailableInstance)
+
+	card.SupportedInterfaces[0].ProtocolBinding = "HTTP+JSON"
+	_, err = SelectConsumableInterface(card, SchemaVersionV03, "")
+	require.ErrorIs(t, err, adaptererrors.ErrNoAvailableInstance)
 }

@@ -526,9 +526,11 @@ func buildAgentCardV03(card *AgentCard, fields map[string]json.RawMessage) error
 	if protocolVersion != "" {
 		normalized, normalizeErr := NormalizeAgentCardSchemaVersion(protocolVersion)
 		if normalizeErr != nil {
-			return fmt.Errorf("AgentCard 0.3 protocolVersion is invalid: %w", normalizeErr)
-		}
-		if normalized != AgentCardSchemaVersion03 {
+			major, minor, ok := parseProtocolVersion(protocolVersion)
+			if !ok || major != 0 || minor != 2 {
+				return fmt.Errorf("AgentCard 0.3 protocolVersion is invalid: %w", normalizeErr)
+			}
+		} else if normalized != AgentCardSchemaVersion03 {
 			return fmt.Errorf("AgentCard 0.3 protocolVersion %q is not compatible with schema 0.3",
 				protocolVersion)
 		}

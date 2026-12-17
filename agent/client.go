@@ -43,3 +43,20 @@ func (r *Runtime) NewRemoteAgentWithBinding(
 	}
 	return resolver.NewRemoteAgentWithBinding(ctx, callerKey, protocolBinding, factories...)
 }
+
+// NewRemoteAgentWithBindingAndProtocolOptions discovers one A2A Agent and uses
+// the option factories matching the selected interface protocol version.
+func (r *Runtime) NewRemoteAgentWithBindingAndProtocolOptions(
+	ctx context.Context,
+	callerKey string,
+	protocolBinding string,
+	options naming.RemoteAgentProtocolOptions,
+) (agent.Agent, error) {
+	resolver, err := r.Resolver()
+	if err != nil {
+		return nil, err
+	}
+	return resolver.NewRemoteAgentWithBindingAndProtocolOptions(
+		ctx, callerKey, protocolBinding, options,
+	)
+}

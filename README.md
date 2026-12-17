@@ -35,7 +35,7 @@ The implementation is organized by domain, following the layout used by
 - Go 1.21 or newer
 - tRPC-Agent-Go v1.13.0 or newer
 - tRPC-Go v1.1.0 or newer
-- A2A v1 and `trpc-a2a-go/v2`
+- A2A 0.2.x and A2A v1 through `trpc-a2a-go` / `trpc-a2a-go/v2`
 - `go-naming-polarismesh` with dynamic `MetadataProvider` support
 - `trpc-mcp-go` v0.0.21-0.20261216110200-917cbba41c25 when using the optional `mcp/` package
 
@@ -296,6 +296,7 @@ Go applies `replace` directives from the main module. Consumers using the
 Agent adapter from this branch can use the same pins in their own `go.mod`.
 
 ```go
+replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261217094532-885dac30c458
 replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
 replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
 ```
@@ -519,14 +520,14 @@ New -> Prepare -> Serve -> stop serving -> Runtime.Close
 
 ## Development
 
-This feature branch pins two commits through remote `replace` directives in
-`go.mod` for the `trpc-a2a-go/v2` completion observer and polaris-go v2 metrics.
+This feature branch pins three commits through remote `replace` directives in
+`go.mod`: the A2A 0.2.x and v1 completion observers plus polaris-go v2 metrics.
 The MCP request method context is available from the merged upstream
 `trpc-mcp-go` version in `require`, so no MCP replacement is needed.
-Applications consuming this branch must copy the two directives to their main
+Applications consuming this branch must copy the three directives to their main
 `go.mod` or `go.work` until the corresponding upstream versions are available.
 To test unpublished fixes together, use a local `go.work` with the adapter
-under `use` and workspace `replace` directives for the two dependency
+under `use` and workspace `replace` directives for the three dependency
 checkouts, or use a copy of the adapter's `go.mod` through `-modfile` with the
 same replacements. Run those builds with the matching v2 gateway.
 

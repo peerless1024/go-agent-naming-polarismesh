@@ -11,6 +11,7 @@ package naming
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -25,9 +26,12 @@ import (
 	"github.com/polarismesh/polaris-go/api"
 	"github.com/polarismesh/polaris-go/pkg/model"
 	modelpb "github.com/polarismesh/polaris-go/pkg/model/pb"
+	a2aclientv0 "trpc.group/trpc-go/trpc-a2a-go/client"
+	a2aserverv0 "trpc.group/trpc-go/trpc-a2a-go/server"
 	a2aclient "trpc.group/trpc-go/trpc-a2a-go/v2/client"
 	a2aprotocolserver "trpc.group/trpc-go/trpc-a2a-go/v2/server"
 	"trpc.group/trpc-go/trpc-agent-go/agent"
+	a2aagentv0 "trpc.group/trpc-go/trpc-agent-go/agent/a2aagent"
 	a2aagent "trpc.group/trpc-go/trpc-agent-go/agent/a2aagent/v1"
 	"trpc.group/trpc-go/trpc-agent-go/event"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
@@ -393,6 +397,31 @@ func (r *Resolver) NewRemoteAgentWithBinding(
 	protocolBinding string,
 	factories ...RemoteAgentOptionsFactory,
 ) (agent.Agent, error) {
+	return r.NewRemoteAgentWithBindingAndProtocolOptions(
+		ctx,
+		callerKey,
+		protocolBinding,
+		RemoteAgentProtocolOptions{V2: factories},
+	)
+}
+
+// RemoteAgentProtocolOptions groups protocol-specific client option factories.
+// Only the list matching the resolved interface protocol version is invoked.
+type RemoteAgentProtocolOptions struct {
+	V2 []RemoteAgentOptionsFactory
+	V0 []RemoteAgentV0OptionsFactory
+}
+
+// NewRemoteAgentWithBindingAndProtocolOptions returns a dynamic Agent restricted
+// to one AgentCard protocol binding. V2 factories are used when the selected
+// interface is A2A 1.0.x and V0 factories when it is A2A 0.2.x; factories for
+// the other protocol are never invoked.
+func (r *Resolver) NewRemoteAgentWithBindingAndProtocolOptions(
+	ctx context.Context,
+	callerKey string,
+	protocolBinding string,
+	options RemoteAgentProtocolOptions,
+) (agent.Agent, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -400,7 +429,8 @@ func (r *Resolver) NewRemoteAgentWithBinding(
 		resolver:        r,
 		callerKey:       callerKey,
 		protocolBinding: protocolBinding,
-		factories:       append([]RemoteAgentOptionsFactory(nil), factories...),
+		factories:       append([]RemoteAgentOptionsFactory(nil), options.V2...),
+		factoriesV0:     append([]RemoteAgentV0OptionsFactory(nil), options.V0...),
 		build:           make(chan struct{}, 1),
 	}
 	if _, err := remote.remoteForRun(ctx); err != nil {
@@ -410,11 +440,17 @@ func (r *Resolver) NewRemoteAgentWithBinding(
 }
 
 // RemoteAgentOptionsFactory supplies options for one newly constructed A2A
-// client. Return a new http.Client if options change its timeout or transport;
-// sharing an immutable Transport or authentication provider is supported.
-// For trusted delegation chains the resolver installs its HTTP request handler.
-// A superseded build can invoke the factory again, so it must be replay-safe.
+// v1.0 client. Return a new http.Client if options change its timeout or
+// transport; sharing an immutable Transport or authentication provider is
+// supported. For trusted delegation chains the resolver installs its HTTP
+// request handler. A superseded build can invoke the factory again, so it must
+// be replay-safe.
 type RemoteAgentOptionsFactory func(context.Context) ([]a2aagent.Option, error)
+
+// RemoteAgentV0OptionsFactory supplies options for one newly constructed A2A
+// v0.2.x client. The ownership and replay requirements match
+// RemoteAgentOptionsFactory.
+type RemoteAgentV0OptionsFactory func(context.Context) ([]a2aagentv0.Option, error)
 
 // RegistrationSnapshot is the optional atomic registration contract exposed
 // by metadata providers. The naming layer must evaluate it once per
@@ -479,10 +515,11 @@ type dynamicRemoteAgent struct {
 	callerKey       string
 	protocolBinding string
 	factories       []RemoteAgentOptionsFactory
+	factoriesV0     []RemoteAgentV0OptionsFactory
 
 	build          chan struct{}
 	mu             sync.RWMutex
-	current        *a2aagent.A2AAgent
+	current        agent.Agent
 	currentKey     string
 	currentChained bool
 }
@@ -515,7 +552,7 @@ func (a *dynamicRemoteAgent) Run(
 	return remote.Run(ctx, invocation)
 }
 
-func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (*a2aagent.A2AAgent, error) {
+func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (agent.Agent, error) {
 	_, chained := agentchain.FromContext(ctx)
 	resolved, err := a.resolver.ResolveWithBinding(ctx, a.callerKey, a.protocolBinding)
 	if err != nil {
@@ -578,7 +615,7 @@ func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (*a2aagent.A2AAge
 		if remote != nil && currentKey == key && currentChained == chained {
 			return remote, nil
 		}
-		remote, err = a.resolver.buildRemoteAgentForResolved(ctx, resolved, a.factories)
+		remote, err = a.resolver.buildRemoteAgentForResolved(ctx, resolved, a.factories, a.factoriesV0)
 		if err != nil {
 			return nil, err
 		}
@@ -646,10 +683,25 @@ func (r *Resolver) buildRemoteAgentForResolved(
 	ctx context.Context,
 	resolved *ResolvedAgent,
 	factories []RemoteAgentOptionsFactory,
-) (*a2aagent.A2AAgent, error) {
+	factoriesV0 []RemoteAgentV0OptionsFactory,
+) (agent.Agent, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := r.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if agentcard.IsV0ProtocolVersion(resolved.ProtocolVersion) {
+		return r.buildV0RemoteAgentForResolved(ctx, resolved, factoriesV0)
+	}
+	return r.buildV2RemoteAgentForResolved(ctx, resolved, factories)
+}
+
+func (r *Resolver) buildV2RemoteAgentForResolved(
+	ctx context.Context,
+	resolved *ResolvedAgent,
+	factories []RemoteAgentOptionsFactory,
+) (*a2aagent.A2AAgent, error) {
 	if err := r.checkOpen(ctx); err != nil {
 		return nil, err
 	}
@@ -697,7 +749,7 @@ func (r *Resolver) buildRemoteAgentForResolved(
 		instance := resolved.instance
 		buildOptions = append(buildOptions, a2aagent.WithA2AClientExtraOptions(
 			a2aclient.WithCallCompletionCallback(func(_ context.Context, call a2aclient.CallCompletion) {
-				reportA2ACall(reporter, instance, call)
+				reportA2ACall(reporter, instance, a2aCallFromV2(call))
 			}),
 		))
 	}
@@ -709,6 +761,69 @@ func (r *Resolver) buildRemoteAgentForResolved(
 		return nil, err
 	}
 	return remote, nil
+}
+
+func (r *Resolver) buildV0RemoteAgentForResolved(
+	ctx context.Context,
+	resolved *ResolvedAgent,
+	factories []RemoteAgentV0OptionsFactory,
+) (*a2aagentv0.A2AAgent, error) {
+	if err := r.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	var buildOptions []a2aagentv0.Option
+	for _, factory := range factories {
+		if factory == nil {
+			continue
+		}
+		options, err := factory(ctx)
+		if err != nil {
+			return nil, adaptererrors.WrapError("configure A2A v0 client", err)
+		}
+		for _, option := range options {
+			if option != nil {
+				buildOptions = append(buildOptions, option)
+			}
+		}
+	}
+	if err := r.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	clientCard, err := v0ClientCardForResolved(*resolved)
+	if err != nil {
+		return nil, err
+	}
+	buildOptions = append(buildOptions, a2aagentv0.WithAgentCard(&clientCard))
+	if _, chained := agentchain.FromContext(ctx); chained {
+		buildOptions = append(buildOptions, a2aagentv0.WithA2AClientExtraOptions(
+			a2aclientv0.WithHTTPReqHandler(delegatedRemoteHTTPHandler{}),
+		))
+	}
+	if reporter := r.reporter; reporter != nil {
+		instance := resolved.instance
+		buildOptions = append(buildOptions, a2aagentv0.WithA2AClientExtraOptions(
+			a2aclientv0.WithCallCompletionCallback(func(_ context.Context, call a2aclientv0.CallCompletion) {
+				reportA2ACall(reporter, instance, a2aCallFromV0(call))
+			}),
+		))
+	}
+	remote, err := a2aagentv0.New(buildOptions...)
+	if err != nil {
+		return nil, adaptererrors.WrapError("create A2A v0 client", err)
+	}
+	if err := r.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	return remote, nil
+}
+
+func v0ClientCardForResolved(resolved ResolvedAgent) (a2aserverv0.AgentCard, error) {
+	var card a2aserverv0.AgentCard
+	if err := json.Unmarshal([]byte(resolved.CardJSON), &card); err != nil {
+		return a2aserverv0.AgentCard{}, adaptererrors.WrapError("decode A2A v0 AgentCard", err)
+	}
+	card.URL = resolved.Endpoint
+	return card, nil
 }
 
 type delegatedRemoteHTTPHandler struct{}
