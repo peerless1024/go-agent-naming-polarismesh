@@ -80,6 +80,7 @@ func (i *polarisAgentInvoker) invoke(
 		Timeout:                   i.runtime.Config().PolarisRequestTimeout,
 		Lister:                    lister,
 		ProtocolBinding:           i.protocolBinding,
+		ProtocolVersion:           protocol.ProtocolVersionV1,
 		ExpectedAgentName:         request.Candidate.Service,
 		RejectPushEmptyProtection: true,
 		RequireInstanceOrigin:     true,

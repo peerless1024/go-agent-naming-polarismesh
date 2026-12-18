@@ -201,6 +201,13 @@ remoteAgent, err := runtime.NewRemoteAgent(ctx, "tenant-a",
 `trpc.group/trpc-go/trpc-a2a-go/v2/client`。尚未发布的适配层 API 将直接传入
 可变 options 的方式调整为工厂，默认不传 options 的调用方式保持一致。
 
+`NewRemoteAgent` 和 `NewRemoteAgentWithBinding` 只接受 A2A 1.0 的 option factory。
+如果选中 A2A 0.2.x 接口且传入了非空 v1 factory，构造会返回
+`ErrProtocolOptionsMismatch`，不会静默忽略这些 options。需要配置 A2A 0.2.x
+客户端时，使用 `NewRemoteAgentWithBindingAndProtocolOptions` 与
+`RemoteAgentProtocolOptions{V0: ...}` 及 `RemoteAgentV0OptionsFactory`；
+只会调用与选中线协议版本匹配的 factory 列表。
+
 ## 动态发现 Agent
 
 `Runtime.NewAutoDiscovery` 创建 `discover_agents` 和 `invoke_agent` 两个工具。
@@ -259,17 +266,18 @@ coordinator := llmagent.New(
 候选描述、Skills 和 `agentCardUrl` 保持为空。选中实例提供本次调用使用的
 已校验 AgentCard。
 
-真实 Polaris 目录适配使用 `polaris_agent_discovery` 构建标签。当前分支固定的
-Polaris SDK 同时包含 Agent 发现（polarismesh/polaris-go#301）和调用监控，
-固定的 A2A 客户端版本提供调用完成回调。
+真实 Polaris 目录适配使用 `polaris_agent_discovery` 构建标签。当前分支依赖的
+官方 Polaris SDK 同时包含 Agent 发现（polarismesh/polaris-go#301）和调用监控
+（polarismesh/polaris-go#302），固定的 A2A 客户端版本提供调用完成回调。
 
-Go 使用主模块的 `replace` 指令。下游使用当前分支的 Agent 适配器时，
-可在自己的 `go.mod` 中使用相同版本。
+Polaris SDK 和 v2 调用完成观测均已进入官方模块，下游直接 `require` 对应版本；
+只有 A2A 0.2.x 观测仍使用主模块的 `replace` 固定版本。
 
 ```go
-replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261217094532-885dac30c458
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
-replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
+require github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4
+require trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20261217092515-1782950b485b
+
+replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261218032828-ef15078b3e8e
 ```
 
 `integration/downstream-consumer` 是一个独立模块，用于验证上述配置。

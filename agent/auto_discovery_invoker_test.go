@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	a2aclient "trpc.group/trpc-go/trpc-a2a-go/v2/client"
 	"trpc.group/trpc-go/trpc-a2a-go/v2/protocol"
+	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/agentcard"
 	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/agentchain"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/testutil"
@@ -589,6 +590,60 @@ func TestPolarisAgentInvokerClassifiesCandidateResolution(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, test.expected, result.Status)
 		})
+	}
+}
+
+func mixedV0Instance(t *testing.T, id string, port int) model.Instance {
+	t.Helper()
+	cfg := testutil.ProviderConfig()
+	cfg.A2AVersion = "0.3"
+	cfg.AdvertisePort = port
+	cardJSON := `{"name":"customer-agent","description":"legacy","version":"1.2.3",` +
+		`"url":"http://127.0.0.1:` + strconv.Itoa(port) + `/a2a",` +
+		`"preferredTransport":"JSONRPC","protocolVersion":"0.2.5",` +
+		`"capabilities":{"streaming":false},"defaultInputModes":["text/plain"],` +
+		`"defaultOutputModes":["text/plain"],` +
+		`"skills":[{"id":"answer","name":"answer","description":"answer","tags":["support"]}]}`
+	metadata, err := agentcard.BuildAgentInstanceMetadataFromRaw(
+		cfg, agentcard.SchemaVersionV03, []byte(cardJSON),
+	)
+	require.NoError(t, err)
+	return testutil.InstanceWithMetadata(id, "127.0.0.1", uint32(port), true, false, metadata)
+}
+
+func TestPolarisAgentInvokerSelectsV1AmongMixedProtocolInstances(t *testing.T) {
+	v1Instance := testutil.InstanceWithMetadata(
+		"b-v1", "127.0.0.1", 18080, true, false,
+		agentcardtest.CardMetadata(t, "127.0.0.1", 18080),
+	)
+	v0Instance := mixedV0Instance(t, "a-v0", 18081)
+	lister := &recordingInstanceLister{
+		response: testutil.InstancesResponse(v0Instance, v1Instance),
+	}
+	runtime := newInvokerRuntime(t, lister)
+	var requestedPorts []string
+	invoker := &polarisAgentInvoker{
+		runtime: runtime,
+		clientOptions: func(context.Context, AgentCandidate) ([]a2aclient.Option, error) {
+			client := &http.Client{Transport: a2aTestTransport(func(req *http.Request) (*http.Response, error) {
+				requestedPorts = append(requestedPorts, req.URL.Port())
+				_ = req.Body.Close()
+				return a2aTestResponse(http.StatusOK, a2aTestReply), nil
+			})}
+			return []a2aclient.Option{a2aclient.WithHTTPClient(client)}, nil
+		},
+	}
+	result, err := invoker.Invoke(context.Background(), AgentInvocationRequest{
+		Candidate: AgentCandidate{Namespace: "Production", Service: "customer-agent", Source: "catalog"},
+		Task:      "mixed version",
+		CallerKey: "caller",
+		Chain:     agentchain.Context{ID: "chain-1", HopCount: 0, MaxHops: 3},
+	})
+	require.NoError(t, err)
+	require.Equal(t, InvocationStatusCompleted, result.Status)
+	require.NotEmpty(t, requestedPorts)
+	for _, port := range requestedPorts {
+		require.Equal(t, "18080", port)
 	}
 }
 

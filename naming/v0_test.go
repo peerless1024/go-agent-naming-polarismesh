@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	a2aagent "trpc.group/trpc-go/trpc-agent-go/agent/a2aagent/v1"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/agentcard"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/testutil"
+	agentcardtest "trpc.group/trpc-go/trpc-agent-naming-polarismesh/internal/testutil/agentcard"
 )
 
 const (
@@ -74,7 +76,20 @@ func newV0A2AServer(
 	handler func(w http.ResponseWriter, req v0RPCRequest),
 ) *httptest.Server {
 	t.Helper()
+	return newV0A2AServerAtPath(t, "", handler)
+}
+
+func newV0A2AServerAtPath(
+	t *testing.T,
+	path string,
+	handler func(w http.ResponseWriter, req v0RPCRequest),
+) *httptest.Server {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if path != "" && r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -207,6 +222,9 @@ func TestRemoteAgentV0ReportsA2AProtocolCompletion(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, resolver.Close()) })
 			remote, err := resolver.NewRemoteAgentWithBinding(ctx, "caller", "JSONRPC")
 			require.NoError(t, err)
+			info := remote.Info()
+			require.Equal(t, "customer-agent", info.Name)
+			require.Equal(t, "legacy customer agent", info.Description)
 			require.Empty(t, reporter.calls, "discovery does not report a call")
 
 			start := time.Now()
@@ -319,7 +337,10 @@ func TestResolverSelectsV0FactoriesByProtocolVersion(t *testing.T) {
 			V0: []RemoteAgentV0OptionsFactory{
 				func(context.Context) ([]a2aagentv0.Option, error) {
 					v0Calls.Add(1)
-					return nil, nil
+					return []a2aagentv0.Option{
+						a2aagentv0.WithName("override-name"),
+						a2aagentv0.WithDescription("override-description"),
+					}, nil
 				},
 			},
 		},
@@ -327,6 +348,9 @@ func TestResolverSelectsV0FactoriesByProtocolVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, v0Calls.Load())
 	require.Zero(t, v2Calls.Load())
+	info := remote.Info()
+	require.Equal(t, "override-name", info.Name)
+	require.Equal(t, "override-description", info.Description)
 	invocation := agent.NewInvocation()
 	streaming := false
 	invocation.RunOptions.Stream = &streaming
@@ -334,4 +358,95 @@ func TestResolverSelectsV0FactoriesByProtocolVersion(t *testing.T) {
 	require.NoError(t, err)
 	checkSuccessfulEvents(t, events)
 	require.Zero(t, v2Calls.Load())
+}
+
+func TestRemoteAgentV0PreservesAdvertisedEndpointPath(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(strconv.FormatBool(streaming), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			expectedMethod := "message/send"
+			if streaming {
+				expectedMethod = "message/stream"
+			}
+			server := newV0A2AServerAtPath(t, "/a2a", func(w http.ResponseWriter, req v0RPCRequest) {
+				if req.Method != expectedMethod {
+					t.Errorf("v0 A2A method = %q, want %q", req.Method, expectedMethod)
+				}
+				if streaming {
+					writeV0SSE(w, req.ID, v0WorkingFrame, v0CompletedFrame)
+					return
+				}
+				writeV0JSONRPCResult(w, req.ID, v0DirectMessage)
+			})
+			port := server.Listener.Addr().(*net.TCPAddr).Port
+			instance := v0AgentInstance(t, "v0-agent", port)
+			resolver, err := newTestResolver(&testutil.FakeInstanceLister{
+				Responses: []*model.InstancesResponse{testutil.InstancesResponse(instance)},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, resolver.Close()) })
+			remote, err := resolver.NewRemoteAgentWithBinding(ctx, "caller", "JSONRPC")
+			require.NoError(t, err)
+			invocation := agent.NewInvocation()
+			stream := streaming
+			invocation.RunOptions.Stream = &stream
+			events, err := remote.Run(ctx, invocation)
+			require.NoError(t, err)
+			checkSuccessfulEvents(t, events)
+		})
+	}
+}
+
+func TestLegacyRemoteAgentConstructorRejectsV1FactoriesForV0(t *testing.T) {
+	server := newV0A2AServerAtPath(t, "/a2a", func(w http.ResponseWriter, req v0RPCRequest) {
+		writeV0JSONRPCResult(w, req.ID, v0DirectMessage)
+	})
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	instance := v0AgentInstance(t, "v0-agent", port)
+	resolver, err := newTestResolver(&testutil.FakeInstanceLister{
+		Responses: []*model.InstancesResponse{testutil.InstancesResponse(instance)},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, resolver.Close()) })
+	var factoryCalls atomic.Int32
+	_, err = resolver.NewRemoteAgentWithBinding(
+		context.Background(), "caller", "JSONRPC",
+		func(context.Context) ([]a2aagent.Option, error) {
+			factoryCalls.Add(1)
+			return nil, nil
+		},
+	)
+	require.ErrorIs(t, err, ErrProtocolOptionsMismatch)
+	require.ErrorContains(t, err, "RemoteAgentProtocolOptions")
+	require.Zero(t, factoryCalls.Load())
+}
+
+func TestResolverProtocolVersionFilter(t *testing.T) {
+	v1Instance := testutil.InstanceWithMetadata(
+		"a-v1", "127.0.0.1", 18080, true, false,
+		agentcardtest.CardMetadata(t, "127.0.0.1", 18080),
+	)
+	v0Instance := v0AgentInstance(t, "b-v0", 18081)
+	for _, tc := range []struct {
+		filter string
+		wantID string
+	}{
+		{filter: "1.0", wantID: "a-v1"},
+		{filter: "0.2", wantID: "b-v0"},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			resolver, err := newTestResolver(&testutil.FakeInstanceLister{
+				Responses: []*model.InstancesResponse{
+					testutil.InstancesResponse(v1Instance, v0Instance),
+				},
+			})
+			require.NoError(t, err)
+			resolver.protocolVersion = tc.filter
+			t.Cleanup(func() { require.NoError(t, resolver.Close()) })
+			resolved, err := resolver.Resolve(context.Background(), "caller")
+			require.NoError(t, err)
+			require.Equal(t, tc.wantID, resolved.InstanceID)
+		})
+	}
 }

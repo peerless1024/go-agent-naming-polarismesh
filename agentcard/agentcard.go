@@ -456,6 +456,18 @@ func SelectConsumableInterface(
 	a2aVersion SchemaVersion,
 	protocolBinding string,
 ) (a2aprotocol.AgentInterface, error) {
+	return SelectConsumableInterfaceWithProtocolVersion(card, a2aVersion, protocolBinding, "")
+}
+
+// SelectConsumableInterfaceWithProtocolVersion returns the first consumable
+// interface whose wire protocol version matches protocolVersionFamily, such as
+// "1.0" or "0.2". An empty family accepts every consumable version.
+func SelectConsumableInterfaceWithProtocolVersion(
+	card a2aprotocolserver.AgentCard,
+	a2aVersion SchemaVersion,
+	protocolBinding string,
+	protocolVersionFamily string,
+) (a2aprotocol.AgentInterface, error) {
 	if err := ValidateConsumerBinding(protocolBinding); err != nil {
 		return a2aprotocol.AgentInterface{}, err
 	}
@@ -473,11 +485,31 @@ func SelectConsumableInterface(
 			!strings.EqualFold(item.ProtocolBinding, a2aprotocol.ProtocolBindingJSONRPC) {
 			continue
 		}
+		if !protocolVersionMatchesFamily(item.ProtocolVersion, a2aVersion, protocolVersionFamily) {
+			continue
+		}
 		if consumableProtocolVersion(item.ProtocolVersion, a2aVersion) {
 			return item, nil
 		}
 	}
 	return a2aprotocol.AgentInterface{}, adaptererrors.ErrNoAvailableInstance
+}
+
+func protocolVersionMatchesFamily(version string, a2aVersion SchemaVersion, family string) bool {
+	family = strings.TrimSpace(family)
+	if family == "" {
+		return true
+	}
+	wantMajor, wantMinor, ok := parseProtocolVersion(family)
+	if !ok {
+		return false
+	}
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return a2aVersion == SchemaVersionV10 && wantMajor == 1 && wantMinor == 0
+	}
+	major, minor, ok := parseProtocolVersion(version)
+	return ok && major == wantMajor && minor == wantMinor
 }
 
 // IsV0ProtocolVersion reports whether version selects the A2A v0.2.x client.

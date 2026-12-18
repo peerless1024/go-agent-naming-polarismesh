@@ -412,7 +412,6 @@ func newV0Handler(t *testing.T, card []byte) http.Handler {
 		}
 	}
 	mux.HandleFunc("/a2a", handleRPC)
-	mux.HandleFunc("/a2a/", handleRPC)
 	return mux
 }
 

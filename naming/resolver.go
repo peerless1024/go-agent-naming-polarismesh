@@ -57,6 +57,8 @@ var (
 	ErrNoAvailableInstance = adaptererrors.ErrNoAvailableInstance
 	// ErrUnsupportedProtocolBinding indicates that the fixed A2A client cannot use a binding.
 	ErrUnsupportedProtocolBinding = adaptererrors.ErrUnsupportedProtocolBinding
+	// ErrProtocolOptionsMismatch indicates option factories do not match the selected protocol version.
+	ErrProtocolOptionsMismatch = adaptererrors.ErrProtocolOptionsMismatch
 )
 
 // ResolvedAgent is one healthy, validated remote A2A instance.
@@ -81,6 +83,7 @@ type Resolver struct {
 	lister          InstanceLister
 	reporter        *adaptermetrics.CallReporter
 	protocolBinding string
+	protocolVersion string
 	expectedName    string
 	rejectProtected bool
 	requireOrigin   bool
@@ -102,6 +105,10 @@ type ResolverOptions struct {
 	Timeout         time.Duration
 	Lister          InstanceLister
 	ProtocolBinding string
+	// ProtocolVersion restricts interface selection to one wire protocol
+	// version family, such as "1.0" or "0.2". Empty accepts every consumable
+	// version.
+	ProtocolVersion string
 	// ExpectedAgentName rejects instances whose AgentCard belongs to another Agent.
 	ExpectedAgentName string
 	// RejectPushEmptyProtection rejects instances retained only by server-side push-empty protection.
@@ -145,6 +152,7 @@ func NewResolver(options ResolverOptions) *Resolver {
 		timeout:         options.Timeout,
 		lister:          options.Lister,
 		protocolBinding: options.ProtocolBinding,
+		protocolVersion: strings.TrimSpace(options.ProtocolVersion),
 		expectedName:    options.ExpectedAgentName,
 		rejectProtected: options.RejectPushEmptyProtection,
 		requireOrigin:   options.RequireInstanceOrigin,
@@ -304,7 +312,7 @@ func (r *Resolver) resolveOnce(
 				continue
 			}
 		}
-		resolved, err := resolveInstance(instance, protocolBinding)
+		resolved, err := resolveInstanceWithProtocolVersion(instance, protocolBinding, r.protocolVersion)
 		if err != nil {
 			rejected = append(rejected, fmt.Errorf("instance %s: %w", instance.GetId(), err))
 			adaptermetrics.ReportInvalidAgentInstance(r.namespace, r.service, instance.GetId())
@@ -390,18 +398,23 @@ func (r *Resolver) NewRemoteAgent(
 }
 
 // NewRemoteAgentWithBinding returns a dynamic Agent restricted to one
-// AgentCard protocol binding.
+// AgentCard protocol binding. The supplied factories are v1.0-only; if a
+// v0.2.x interface is selected while non-nil v1 factories are provided, the
+// call fails with ErrProtocolOptionsMismatch. Use
+// NewRemoteAgentWithBindingAndProtocolOptions with RemoteAgentProtocolOptions
+// to opt in to v0.2.x client options.
 func (r *Resolver) NewRemoteAgentWithBinding(
 	ctx context.Context,
 	callerKey string,
 	protocolBinding string,
 	factories ...RemoteAgentOptionsFactory,
 ) (agent.Agent, error) {
-	return r.NewRemoteAgentWithBindingAndProtocolOptions(
+	return r.newRemoteAgent(
 		ctx,
 		callerKey,
 		protocolBinding,
 		RemoteAgentProtocolOptions{V2: factories},
+		true,
 	)
 }
 
@@ -422,16 +435,27 @@ func (r *Resolver) NewRemoteAgentWithBindingAndProtocolOptions(
 	protocolBinding string,
 	options RemoteAgentProtocolOptions,
 ) (agent.Agent, error) {
+	return r.newRemoteAgent(ctx, callerKey, protocolBinding, options, false)
+}
+
+func (r *Resolver) newRemoteAgent(
+	ctx context.Context,
+	callerKey string,
+	protocolBinding string,
+	options RemoteAgentProtocolOptions,
+	legacyV1Factories bool,
+) (agent.Agent, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	remote := &dynamicRemoteAgent{
-		resolver:        r,
-		callerKey:       callerKey,
-		protocolBinding: protocolBinding,
-		factories:       append([]RemoteAgentOptionsFactory(nil), options.V2...),
-		factoriesV0:     append([]RemoteAgentV0OptionsFactory(nil), options.V0...),
-		build:           make(chan struct{}, 1),
+		resolver:          r,
+		callerKey:         callerKey,
+		protocolBinding:   protocolBinding,
+		factories:         append([]RemoteAgentOptionsFactory(nil), options.V2...),
+		factoriesV0:       append([]RemoteAgentV0OptionsFactory(nil), options.V0...),
+		legacyV1Factories: legacyV1Factories,
+		build:             make(chan struct{}, 1),
 	}
 	if _, err := remote.remoteForRun(ctx); err != nil {
 		return nil, err
@@ -511,11 +535,12 @@ func (r *Resolver) Forget(callerKey string) {
 }
 
 type dynamicRemoteAgent struct {
-	resolver        *Resolver
-	callerKey       string
-	protocolBinding string
-	factories       []RemoteAgentOptionsFactory
-	factoriesV0     []RemoteAgentV0OptionsFactory
+	resolver          *Resolver
+	callerKey         string
+	protocolBinding   string
+	factories         []RemoteAgentOptionsFactory
+	factoriesV0       []RemoteAgentV0OptionsFactory
+	legacyV1Factories bool
 
 	build          chan struct{}
 	mu             sync.RWMutex
@@ -615,7 +640,9 @@ func (a *dynamicRemoteAgent) remoteForRun(ctx context.Context) (agent.Agent, err
 		if remote != nil && currentKey == key && currentChained == chained {
 			return remote, nil
 		}
-		remote, err = a.resolver.buildRemoteAgentForResolved(ctx, resolved, a.factories, a.factoriesV0)
+		remote, err = a.resolver.buildRemoteAgentForResolved(
+			ctx, resolved, a.factories, a.factoriesV0, a.legacyV1Factories,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -684,6 +711,7 @@ func (r *Resolver) buildRemoteAgentForResolved(
 	resolved *ResolvedAgent,
 	factories []RemoteAgentOptionsFactory,
 	factoriesV0 []RemoteAgentV0OptionsFactory,
+	legacyV1Factories bool,
 ) (agent.Agent, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -692,9 +720,24 @@ func (r *Resolver) buildRemoteAgentForResolved(
 		return nil, err
 	}
 	if agentcard.IsV0ProtocolVersion(resolved.ProtocolVersion) {
+		if legacyV1Factories && hasNonNilV1Factories(factories) {
+			return nil, fmt.Errorf(
+				"%w: A2A v0.2.x interface requires RemoteAgentProtocolOptions with V0 factories",
+				ErrProtocolOptionsMismatch,
+			)
+		}
 		return r.buildV0RemoteAgentForResolved(ctx, resolved, factoriesV0)
 	}
 	return r.buildV2RemoteAgentForResolved(ctx, resolved, factories)
+}
+
+func hasNonNilV1Factories(factories []RemoteAgentOptionsFactory) bool {
+	for _, factory := range factories {
+		if factory != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Resolver) buildV2RemoteAgentForResolved(
@@ -771,7 +814,14 @@ func (r *Resolver) buildV0RemoteAgentForResolved(
 	if err := r.checkOpen(ctx); err != nil {
 		return nil, err
 	}
-	var buildOptions []a2aagentv0.Option
+	clientCard, err := v0ClientCardForResolved(*resolved)
+	if err != nil {
+		return nil, err
+	}
+	buildOptions := []a2aagentv0.Option{
+		a2aagentv0.WithName(clientCard.Name),
+		a2aagentv0.WithDescription(clientCard.Description),
+	}
 	for _, factory := range factories {
 		if factory == nil {
 			continue
@@ -789,11 +839,14 @@ func (r *Resolver) buildV0RemoteAgentForResolved(
 	if err := r.checkOpen(ctx); err != nil {
 		return nil, err
 	}
-	clientCard, err := v0ClientCardForResolved(*resolved)
+	endpointPathMiddleware, err := newV0EndpointPathMiddleware(resolved.Endpoint)
 	if err != nil {
 		return nil, err
 	}
 	buildOptions = append(buildOptions, a2aagentv0.WithAgentCard(&clientCard))
+	buildOptions = append(buildOptions, a2aagentv0.WithA2AClientExtraOptions(
+		a2aclientv0.WithMiddleware(endpointPathMiddleware),
+	))
 	if _, chained := agentchain.FromContext(ctx); chained {
 		buildOptions = append(buildOptions, a2aagentv0.WithA2AClientExtraOptions(
 			a2aclientv0.WithHTTPReqHandler(delegatedRemoteHTTPHandler{}),
@@ -824,6 +877,46 @@ func v0ClientCardForResolved(resolved ResolvedAgent) (a2aserverv0.AgentCard, err
 	}
 	card.URL = resolved.Endpoint
 	return card, nil
+}
+
+// v0EndpointPathMiddleware restores the exact advertised v0 JSON-RPC path.
+// The v0 client appends a trailing slash to its base URL before sending RPCs.
+type v0EndpointPathMiddleware struct {
+	path    string
+	rawPath string
+}
+
+func newV0EndpointPathMiddleware(endpoint string) (v0EndpointPathMiddleware, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return v0EndpointPathMiddleware{}, adaptererrors.WrapError("parse A2A endpoint", err)
+	}
+	return v0EndpointPathMiddleware{path: parsed.Path, rawPath: parsed.RawPath}, nil
+}
+
+func (m v0EndpointPathMiddleware) Wrap(next a2aclientv0.HTTPReqHandler) a2aclientv0.HTTPReqHandler {
+	return v0EndpointPathHandler{next: next, path: m.path, rawPath: m.rawPath}
+}
+
+type v0EndpointPathHandler struct {
+	next    a2aclientv0.HTTPReqHandler
+	path    string
+	rawPath string
+}
+
+func (h v0EndpointPathHandler) Handle(
+	ctx context.Context,
+	client *http.Client,
+	req *http.Request,
+) (*http.Response, error) {
+	if req != nil && req.URL != nil && h.path != "" && h.path != "/" &&
+		!strings.HasSuffix(h.path, "/") && req.URL.Path == h.path+"/" {
+		cloned := req.Clone(req.Context())
+		cloned.URL.Path = h.path
+		cloned.URL.RawPath = h.rawPath
+		req = cloned
+	}
+	return h.next.Handle(ctx, client, req)
 }
 
 type delegatedRemoteHTTPHandler struct{}
@@ -859,10 +952,11 @@ func clientCardForResolved(resolved ResolvedAgent) (a2aprotocolserver.AgentCard,
 		return a2aprotocolserver.AgentCard{}, adaptererrors.WrapError("copy AgentCard", err)
 	}
 	card.NormalizeInterfaces()
-	selected, err := agentcard.SelectConsumableInterface(
+	selected, err := agentcard.SelectConsumableInterfaceWithProtocolVersion(
 		card,
 		resolved.A2AVersion,
 		resolved.ProtocolBinding,
+		resolved.ProtocolVersion,
 	)
 	if err != nil {
 		return a2aprotocolserver.AgentCard{}, err
@@ -954,7 +1048,7 @@ func (r *Resolver) resolvedKeyIsCurrentLocked(
 	}
 	for _, candidate := range state.latestCandidates {
 		if candidate.InstanceID == caller.instanceID {
-			bound, err := bindResolvedAgent(*candidate, protocolBinding)
+			bound, err := bindResolvedAgentWithProtocolVersion(*candidate, protocolBinding, r.protocolVersion)
 			if err != nil {
 				return false, nil
 			}
@@ -973,12 +1067,22 @@ func resolvedAgentKey(resolved ResolvedAgent) (string, error) {
 }
 
 func resolveInstance(instance model.Instance, protocolBinding string) (*ResolvedAgent, error) {
+	return resolveInstanceWithProtocolVersion(instance, protocolBinding, "")
+}
+
+func resolveInstanceWithProtocolVersion(
+	instance model.Instance,
+	protocolBinding string,
+	protocolVersion string,
+) (*ResolvedAgent, error) {
 	metadata := instance.GetMetadata()
 	parsedMetadata, card, err := agentcard.ParseAgentInstanceMetadata(metadata)
 	if err != nil {
 		return nil, adaptererrors.WrapError("parse AgentCard metadata", err)
 	}
-	item, err := agentcard.SelectConsumableInterface(card, parsedMetadata.A2AVersion, protocolBinding)
+	item, err := agentcard.SelectConsumableInterfaceWithProtocolVersion(
+		card, parsedMetadata.A2AVersion, protocolBinding, protocolVersion,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1018,11 +1122,16 @@ func resolveInstance(instance model.Instance, protocolBinding string) (*Resolved
 	}, nil
 }
 
-func bindResolvedAgent(resolved ResolvedAgent, protocolBinding string) (ResolvedAgent, error) {
-	item, err := agentcard.SelectConsumableInterface(
+func bindResolvedAgentWithProtocolVersion(
+	resolved ResolvedAgent,
+	protocolBinding string,
+	protocolVersion string,
+) (ResolvedAgent, error) {
+	item, err := agentcard.SelectConsumableInterfaceWithProtocolVersion(
 		resolved.Card,
 		resolved.A2AVersion,
 		protocolBinding,
+		protocolVersion,
 	)
 	if err != nil {
 		return ResolvedAgent{}, err
@@ -1098,7 +1207,7 @@ func (r *Resolver) resolveFallback(
 	if !hasFallback {
 		return nil, fmt.Errorf("%w: discover A2A instances: %w", ErrNoAvailableInstance, cause)
 	}
-	bound, err := bindResolvedAgent(fallback, protocolBinding)
+	bound, err := bindResolvedAgentWithProtocolVersion(fallback, protocolBinding, r.protocolVersion)
 	if err != nil {
 		return nil, fmt.Errorf("%w: cached AgentCard is incompatible with protocol binding: %w",
 			ErrNoAvailableInstance, err)
@@ -1145,7 +1254,7 @@ func (r *Resolver) recoverCurrentResolveLocked(
 		return nil, true, nil
 	}
 	selected := state.latestCandidates[stableIndex(callerKey, len(state.latestCandidates))]
-	bound, err := bindResolvedAgent(*selected, protocolBinding)
+	bound, err := bindResolvedAgentWithProtocolVersion(*selected, protocolBinding, r.protocolVersion)
 	if err != nil {
 		return nil, true, nil
 	}
@@ -1153,7 +1262,9 @@ func (r *Resolver) recoverCurrentResolveLocked(
 	if caller, ok := state.callers[callerKey]; ok {
 		for _, candidate := range state.latestCandidates {
 			if candidate.InstanceID == caller.instanceID {
-				bound, bindErr := bindResolvedAgent(*candidate, protocolBinding)
+				bound, bindErr := bindResolvedAgentWithProtocolVersion(
+					*candidate, protocolBinding, r.protocolVersion,
+				)
 				if bindErr != nil {
 					return nil, true, nil
 				}

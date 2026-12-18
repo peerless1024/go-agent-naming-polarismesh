@@ -2,16 +2,12 @@ module trpc.group/trpc-go/trpc-agent-naming-polarismesh
 
 go 1.21
 
-replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261217094532-885dac30c458
-
-replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
-
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
+replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261218032828-ef15078b3e8e
 
 require (
 	github.com/google/uuid v1.6.0
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
-	github.com/polarismesh/polaris-go v1.8.1-0.20261215031719-bc8739afa7df
+	github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4
 	github.com/polarismesh/specification v1.9.0-RC1
 	github.com/prometheus/client_model v0.4.1-0.20230718164431-9a2bf3000d16
 	github.com/prometheus/common v0.44.0
@@ -19,7 +15,7 @@ require (
 	google.golang.org/grpc v1.67.0
 	google.golang.org/protobuf v1.36.5
 	trpc.group/trpc-go/trpc-a2a-go v0.2.6-0.20260721084546-18c8244d0acb
-	trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20260813112030-aed2c1f02f9c
+	trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20261217092515-1782950b485b
 	trpc.group/trpc-go/trpc-agent-go v1.13.0
 	trpc.group/trpc-go/trpc-go v1.1.0
 	trpc.group/trpc-go/trpc-mcp-go v0.0.21-0.20261216110200-917cbba41c25

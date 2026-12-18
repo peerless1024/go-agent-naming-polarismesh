@@ -50,6 +50,7 @@ MCP 和 Agent 两个 v2 批次。路径分别为
   空请求和退出时的 `DELETE` 都不算批次送达。
 - 本地测试不验证生产网关、Barad、持久幂等、去重保留期或真实留存。
 
-当前测试通过远程 `replace` 固定
-`github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b`。
+当前测试直接依赖官方
+`github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4`，
+不再需要 `polaris-go` 的 `replace`。
 真实服务联调见[监控示例](../../examples/monitoring/README.zh_CN.md)。

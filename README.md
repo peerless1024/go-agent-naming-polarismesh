@@ -224,6 +224,14 @@ The example uses `net/http`, `time`,
 `trpc.group/trpc-go/trpc-a2a-go/v2/client`. Passing saved, mutable options directly
 is replaced by this factory contract in the unreleased adapter API.
 
+`NewRemoteAgent` and `NewRemoteAgentWithBinding` accept A2A 1.0 option factories
+only. If a selected interface uses A2A 0.2.x while non-nil v1 factories are
+provided, construction fails with `ErrProtocolOptionsMismatch` instead of
+silently ignoring the options. To configure A2A 0.2.x clients, use
+`NewRemoteAgentWithBindingAndProtocolOptions` with
+`RemoteAgentProtocolOptions{V0: ...}` and `RemoteAgentV0OptionsFactory`; only
+the factory list matching the selected wire protocol version is invoked.
+
 ## Dynamic Agent discovery
 
 `Runtime.NewAutoDiscovery` creates the `discover_agents` and `invoke_agent`
@@ -288,17 +296,19 @@ publishing contract supplies them. The selected instance provides the
 validated AgentCard used for the call.
 
 The real Polaris catalog adapter is behind the `polaris_agent_discovery` build
-tag. This branch pins a Polaris SDK revision with Agent discovery
-(polarismesh/polaris-go#301) and call monitoring. It also pins the A2A
-client revision that provides the call completion callback.
+tag. This branch requires the official Polaris SDK revision with Agent discovery
+(polarismesh/polaris-go#301) and call monitoring (polarismesh/polaris-go#302).
+It also pins the A2A client revision that provides the call completion callback.
 
-Go applies `replace` directives from the main module. Consumers using the
-Agent adapter from this branch can use the same pins in their own `go.mod`.
+The Polaris SDK and the v2 call observer are available from their official
+modules, so consumers require both revisions directly. Only the A2A 0.2.x
+observer still uses a main-module `replace`.
 
 ```go
-replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261217094532-885dac30c458
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b
-replace trpc.group/trpc-go/trpc-a2a-go/v2 => github.com/peerless1024/trpc-a2a-go/v2 v2.0.0-20261215081419-791ef28ffeb3
+require github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4
+require trpc.group/trpc-go/trpc-a2a-go/v2 v2.0.0-alpha.3.0.20261217092515-1782950b485b
+
+replace trpc.group/trpc-go/trpc-a2a-go => github.com/peerless1024/trpc-a2a-go v0.0.0-20261218032828-ef15078b3e8e
 ```
 
 `integration/downstream-consumer` is a separate module that demonstrates this

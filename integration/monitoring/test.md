@@ -57,7 +57,7 @@ receiver, under `/metrics/job/polaris-client/callee_instance_type/mcp` and
 - The local suite does not verify a production gateway, Barad, persistent
   idempotency, deduplication retention, or real storage retention.
 
-The suite pins
-`github.com/peerless1024/polaris-go v0.0.0-20261217074115-8c9f0ed1044b` through a
-remote `replace`. For a live deployment, see the
+The suite requires the official
+`github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4`
+revision directly, without a `polaris-go` `replace`. For a live deployment, see the
 [monitoring example](../../examples/monitoring/README.md).

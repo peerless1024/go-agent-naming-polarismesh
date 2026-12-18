@@ -15,22 +15,20 @@ the validated AgentCard used for the A2A call.
 ## Build
 
 The real Polaris catalog integration is behind the
-`polaris_agent_discovery` build tag. For verification, `go.mod` pins
-`github.com/peerless1024/polaris-go@v0.0.0-20261214093527-1144259f34aa`, the
-current `peerless1024/feat/list-agents` revision that exposes
+`polaris_agent_discovery` build tag. The root `go.mod` requires the official
+`github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4`
+revision, which contains polarismesh/polaris-go#301 and exposes
 `NewAgentDiscoveryAPIByContext` and `model.WithAgentDiscoveryToken`. No local
-`go.work` is required.
+`go.work` or `polaris-go` `replace` is required.
 
-The adapter's `replace` directive is not inherited by downstream modules. A
-consumer that enables `polaris_agent_discovery` must require a `polaris-go`
-version containing polarismesh/polaris-go#301. Until that SDK is released, add
-this override to the consumer's `go.mod`:
+A consumer that enables `polaris_agent_discovery` must require that official
+revision or a newer one containing polarismesh/polaris-go#301:
 
 ```go
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261214093527-1144259f34aa
+require github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4
 ```
 
-`integration/downstream-consumer` verifies the consumer-side override in CI.
+`integration/downstream-consumer` verifies the direct official dependency in CI.
 
 Run the two providers in separate terminals. Set `POLARIS_SERVER` to the
 Polaris host and use a provider address reachable by the coordinator.

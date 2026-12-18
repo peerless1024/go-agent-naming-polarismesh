@@ -131,6 +131,8 @@ var (
 	ErrNoAvailableInstance = errors.ErrNoAvailableInstance
 	// ErrUnsupportedProtocolBinding indicates that the fixed A2A client cannot use a binding.
 	ErrUnsupportedProtocolBinding = errors.ErrUnsupportedProtocolBinding
+	// ErrProtocolOptionsMismatch indicates option factories do not match the selected protocol version.
+	ErrProtocolOptionsMismatch = errors.ErrProtocolOptionsMismatch
 	// ErrAgentServiceAPIUnsupported indicates that AgentAPI is unavailable.
 	ErrAgentServiceAPIUnsupported = errors.ErrAgentServiceAPIUnsupported
 	// ErrSkillInstallerUnsupported indicates that SkillAPI is unavailable.

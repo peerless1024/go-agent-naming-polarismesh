@@ -13,21 +13,20 @@ AgentCard 用于 A2A 调用。
 ## 构建
 
 真实 Polaris 目录集成放在 `polaris_agent_discovery` 构建标签后。验证期间，
-`go.mod` 将依赖固定到
-`github.com/peerless1024/polaris-go@v0.0.0-20261214093527-1144259f34aa`，即
-当前 `peerless1024/feat/list-agents` 提交。该版本暴露
+根模块 `go.mod` 直接依赖官方
+`github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4`。
+该版本包含 polarismesh/polaris-go#301，并暴露
 `NewAgentDiscoveryAPIByContext` 和 `model.WithAgentDiscoveryToken`，无需本机
-`go.work`。
+`go.work` 或 `polaris-go` 的 `replace`。
 
-适配层的 `replace` 不会传递给下游模块。下游启用
-`polaris_agent_discovery` 时，必须依赖包含 polarismesh/polaris-go#301 的
-`polaris-go` 版本。在 SDK 正式发布前，需要在下游模块的 `go.mod` 中增加：
+下游启用 `polaris_agent_discovery` 时，必须依赖该官方版本或包含
+polarismesh/polaris-go#301 的更新版本：
 
 ```go
-replace github.com/polarismesh/polaris-go => github.com/peerless1024/polaris-go v0.0.0-20261214093527-1144259f34aa
+require github.com/polarismesh/polaris-go v1.8.1-0.20261218025301-613b84bd24c4
 ```
 
-`integration/downstream-consumer` 会在 CI 中验证该下游 override。
+`integration/downstream-consumer` 会在 CI 中验证直接依赖官方模块。
 
 先在两个终端分别启动 Provider。将 `POLARIS_SERVER` 设为 Polaris 主机，
 Provider 的注册地址需能被协调者访问。

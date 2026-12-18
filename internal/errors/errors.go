@@ -25,6 +25,8 @@ var (
 	ErrNoAvailableInstance = errors.New("no available A2A agent instance")
 	// ErrUnsupportedProtocolBinding indicates that the fixed A2A client cannot use a binding.
 	ErrUnsupportedProtocolBinding = errors.New("unsupported A2A protocol binding")
+	// ErrProtocolOptionsMismatch indicates that option factories do not match the selected A2A protocol version.
+	ErrProtocolOptionsMismatch = errors.New("A2A client options do not match the selected protocol version")
 	// ErrAgentServiceAPIUnsupported indicates that the adapter AgentAPI is unavailable.
 	ErrAgentServiceAPIUnsupported = errors.New("service admin API is not available")
 	// ErrSkillInstallerUnsupported indicates that Polaris SkillAPI is unavailable.
