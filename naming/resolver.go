@@ -941,7 +941,7 @@ func (delegatedRemoteHTTPHandler) Handle(
 	response, err := callClient.Do(request)
 	if err == nil && (response.StatusCode < 200 || response.StatusCode >= 300) {
 		_ = response.Body.Close()
-		return nil, fmt.Errorf("A2A endpoint returned HTTP status %d", response.StatusCode)
+		return response, fmt.Errorf("A2A endpoint returned HTTP status %d", response.StatusCode)
 	}
 	return response, err
 }
