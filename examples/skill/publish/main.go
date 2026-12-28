@@ -309,13 +309,17 @@ func request(client *http.Client, method, target string, payload any) (*envelope
 	if err != nil {
 		return nil, err
 	}
+	var result envelope
+	decodeErr := json.Unmarshal(raw, &result)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if decodeErr == nil && result.Code != 0 {
+			return &result, nil
+		}
 		return nil, fmt.Errorf("console HTTP %s %s returned %d: %s",
 			method, target, response.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	var result envelope
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("decode Console response: %w", err)
+	if decodeErr != nil {
+		return nil, fmt.Errorf("decode Console response: %w", decodeErr)
 	}
 	return &result, nil
 }

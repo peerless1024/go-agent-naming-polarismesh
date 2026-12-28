@@ -1,11 +1,12 @@
 [English](test.md) | 中文
 
-# published Skill 安装与模型请求注入
+# published Skill 安装与 mounted Skill 动态加载
 
 ## 测试函数
 
 [e2e_test.go](e2e_test.go) 中的
-`TestPublishedSkillInstallAndModelInjection`。
+`TestPublishedSkillInstallAndModelInjection` 和
+`TestMountedSkillRefreshAfterRegistration`。
 
 ## 拉起的进程
 
@@ -116,6 +117,46 @@ protocol 为空。
 如果 Skill 地址负载均衡到多个缓存新鲜度不同的实例，测试会为每次校验创建
 新 SDK，并保留第一条既能读取又能下载 Skill 的连接；Provider Runtime 后续
 复用这条已验证连接完成安装。
+
+## mounted Skill：注册后手动挂载与动态刷新
+
+`TestMountedSkillRefreshAfterRegistration` 验证真实 Polaris 上的服务级 Skill
+挂载和运行时动态加载，不重启 Agent 进程。Provider 使用确定性命令 Agent，
+直接按 `/skill-list` 和 `/skill <name>` 从动态 Repository 读取内容，不调用
+外部 LLM：
+
+1. 发布 Skill `gan-e2e-<run-id>-mounted-skill@1.0.0`，正文包含
+   `POLARIS_SKILL_MARKER=marker-<run-id>`。
+2. 创建空的 `AI_AGENT` 服务 `gan-e2e-<run-id>-mounted-skill-agent`。
+3. Provider Runtime 配置 `SkillMode=mounted`、`SkillListRefresh=200ms`、
+   临时 `SkillCacheDir`，不设置 `SkillRefs` 和 `MountSkills`。
+4. `runtime.Prepare` 后 Repository 初始为空；启动进程内 A2A 服务，通过
+   `harness.RegisterProvider` 注册 `v1.0.0` 实例并等待健康实例出现。记录
+   实例 ID、注册端口（`1`）以及从 AgentCard 接口 URL 取得的业务端口。
+5. A2A Client 发送 `/skill-list`，断言返回 `No skills`；Console 服务回读确认
+   Agent 服务没有已挂载 Skill。
+6. 通过 `AgentAPI.MountSkills`（Polaris Console 管理 API 写入）把 Skill 挂载到
+   Agent 服务，并回读服务 `extended_metadata` 确认出现该 Skill 引用。
+7. Provider 持续运行，不重启 Runtime。同一 A2A Client 轮询 `/skill-list`，
+   直到返回 `gan-e2e-<run-id>-mounted-skill`；再发送
+   `/skill gan-e2e-<run-id>-mounted-skill`，断言回复以
+   `gan-e2e-<run-id>-mounted-skill\n\n` 开头且正文包含发布时的 marker。
+8. 重新发现服务，断言实例 ID、注册 host、注册端口和 AgentCard 业务端口均与
+   挂载前一致；Provider 仍在正常响应。
+
+断言：
+
+- 挂载前 Agent 服务没有 `extended_metadata`，Runtime Repository 为空。
+- 挂载前 `/skill-list` 精确返回 `No skills`。
+- `AgentAPI.MountSkills` 返回并回读的服务 `extended_metadata` 包含
+  `go-agent-naming-e2e` 下该 Skill 的 `namespace:name@version` 引用。
+- 未重启 Runtime，周期刷新后 `/skill-list` 返回 Skill 名称，`/skill <name>`
+  返回 Skill 名称与发布正文（含 `POLARIS_SKILL_MARKER=marker-<run-id>`）。
+- 加载新 Skill 前后是同一实例：实例 ID、注册 host、注册端口、业务端口不变。
+- Worker/Agent 清理时删除 AI_AGENT 服务与 Skill；共享 namespace 保留。
+
+`run_retained.sh --suite=skill` 会同时启动原用例（进程名 `skill`）和本用例
+（进程名 `skill-mounted`）；只保留本用例可传 `--suite=skill-mounted`。
 
 ## 运行
 

@@ -13,9 +13,9 @@
 
 仓库级 integration 部署包包含全部预编译测试二进制、AgentCard 示例和监控运行器，
 面向 Linux x86_64（可通过 `--target` 交叉编译其他 OS/ARCH），不部署 Polaris
-Server。`integration/verify_all.sh` 默认验证以下 19 项：
+Server。`integration/verify_all.sh` 默认验证以下 20 项：
 
-- 18 个测试二进制用例（见“默认测试清单”）。
+- 19 个测试二进制用例（见“默认测试清单”）。
 - 1 个真实监控验证运行：`run-cloud-push.sh`，默认 Push 模式、`success` 场景。
 
 目标环境必须满足：
@@ -180,7 +180,7 @@ bash integration/verify_all.sh \
 
 选择规则与校验：
 
-- 不传监控参数时，先执行全部 8 个测试二进制中的 18 个用例，再执行真实 Push
+- 不传监控参数时，先执行全部 8 个测试二进制中的 19 个用例，再执行真实 Push
   监控验证。
 - `--monitoring-mode=pull` 时，套件结束后调用 `monitoring/run-local-pull.sh`，
   要求主调端 `/metrics` 的指标内容精确匹配场景预期。
@@ -226,10 +226,12 @@ bash integration/run_retained.sh \
   --suite=a2a,a2a-auto-discovery,a2a-agentcard,a2a-v0,skill
 ```
 
-`--suite` 支持 `a2a`、`a2a-auto-discovery`、`mcp`、`skill`、`a2a-agentcard`、
-`a2a-v0`、`agentcard-10`、`agentcard-03`、`agentcard-noserve`。每个选中的套件
-在独立分离进程中运行，断言通过后进入 keep 模式并阻塞；run ID、进程 manifest
-保存在 `integration/.retained/<run-id>/`。该命令不会自动清理。
+`--suite` 支持 `a2a`、`a2a-auto-discovery`、`mcp`、`skill`、`skill-mounted`、
+`a2a-agentcard`、`a2a-v0`、`agentcard-10`、`agentcard-03`、`agentcard-noserve`；
+`skill` 会同时启动 `skill`（published 显式引用）和 `skill-mounted`（Agent
+注册后挂载并动态刷新）两个进程，只保留后者可传 `--suite=skill-mounted`。每个
+选中的套件在独立分离进程中运行，断言通过后进入 keep 模式并阻塞；run ID、进程
+manifest 保存在 `integration/.retained/<run-id>/`。该命令不会自动清理。
 
 ### 独立监控入口
 
@@ -258,7 +260,7 @@ bash integration/monitoring/run-local-pull.sh \
 
 ## 默认测试清单
 
-`verify_all.sh` 按以下顺序执行 18 个测试二进制用例，再执行真实监控验证：
+`verify_all.sh` 按以下顺序执行 19 个测试二进制用例，再执行真实监控验证：
 
 | 顺序 | 套件 / 用例 | 验证内容 | 真实依赖 | 详细说明 |
 | ---: | --- | --- | --- | --- |
@@ -267,20 +269,21 @@ bash integration/monitoring/run-local-pull.sh \
 | 3 | `mcp/TestMCPMetadataContractDiscoveryAndPool` | MCP metadata、Service Contract 收集与上报、Pool 发现、`echo` 工具调用、Console feature 校验 | Polaris、loopback MCP | [`mcp/test.zh_CN.md`](mcp/test.zh_CN.md) |
 | 4 | `mcp/TestMCPContractLifecycle` | 反注册后契约保留、同版本更新、空目录保持摘要与 revision、版本隔离 | Polaris | [`mcp/test.zh_CN.md`](mcp/test.zh_CN.md) |
 | 5 | `skill/TestPublishedSkillInstallAndModelInjection` | Skill 发布、下载、安装、`skill_load` 注入模型请求、A2A 返回 `skill-loaded` | Polaris、Skill gRPC、loopback A2A、脚本化模型 | [`skill/test.zh_CN.md`](skill/test.zh_CN.md) |
-| 6 | `a2a-agentcard/TestPrebuiltAgentCardExamples-provider` | 预编译 `agentcard-provider` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 7 | `a2a-agentcard/TestPrebuiltAgentCardExamples-client` | 预编译 `agentcard-client` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 8 | `a2a-agentcard/TestExampleProcessDirUsesConfiguredRoot` | 子进程目录独立、位于配置根下且各自包含 `log/` 与 `POLARIS_E2E_CASE_ROOT` | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 9 | `a2a-agentcard/TestA2AAgentCardExampleAcrossProcesses` | 3 个 Provider 子进程（Agent A、Agent B v1/v2）+ 1 个 Client 子进程，跨进程双版本调用 | Polaris、4 个子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 10 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-10` | 1.0 AgentCard 单卡三接口：JSON-RPC 1.0、JSON-RPC 0.3、HTTP+JSON 1.0 均可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 11 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-03` | 0.3 顶层字段与 `additionalInterfaces`，同一实例三接口可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 12 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-no-serve` | `-no-serve` 不监听业务端口，`ai-agent-card` 与文件字节完全一致 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 13 | `a2a-v0/TestA2AV02RegistrationDiscoveryCallAndPullMonitoring` | AgentCard 0.3 + 接口协议 0.2.5 选择、`message/send` / `message/stream`、完成上报与 Pull 指标 5 组/35 样本 | Polaris、loopback A2A v0.2.5 | [`a2a-v0/test.zh_CN.md`](a2a-v0/test.zh_CN.md) |
-| 14 | `monitoring/TestPullCallMetrics` | mock Polaris + loopback fixture 下 Pull 指标精确 8 组/56 样本与七项指标值 | 无（进程内 mock 与 loopback） | [`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md) |
-| 15 | `monitoring/TestPushCallMetrics` | v2 Push 批次路径、版本/上下文/批次/完成分钟头、七项指标、Agent/MCP 隔离、v1 微服务旧路径 | 无（本地 Pushgateway 协议接收端） | [`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md) |
-| 16 | `harness/TestValidateSkillOwnership` | Skill 归属 `owner`/`run.id` 校验与身份不一致拒绝 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
-| 17 | `harness/TestSkillPublishNotBeforeCrossesSecondBoundary` | Skill 发布等待跨秒逻辑 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
-| 18 | `harness/TestCaseRuntimeUsesConfiguredRoot` | 用例日志目录、LocalCache 持久化目录隔离 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
-| 19 | 真实监控验证（默认 `push` + `success`） | 真实 Polaris 注册/发现/调用，Pushgateway 接收 Agent 与 MCP v2 批次；可选 Pull 验证指标内容 | Polaris、真实示例二进制、Pushgateway | [`monitoring/README.zh_CN.md`](monitoring/README.zh_CN.md) |
+| 6 | `skill/TestMountedSkillRefreshAfterRegistration` | 注册无挂载 Agent，`/skill-list` 返回 `No skills` → Console `AgentAPI.MountSkills` 挂载 Skill → 周期刷新后 `/skill-list`、`/skill <name>` 返回名称与正文 → 实例 ID、注册端口、业务端口不变 | Polaris、Console/AgentAPI、Skill gRPC、loopback A2A、命令型 Agent | [`skill/test.zh_CN.md`](skill/test.zh_CN.md) |
+| 7 | `a2a-agentcard/TestPrebuiltAgentCardExamples-provider` | 预编译 `agentcard-provider` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 8 | `a2a-agentcard/TestPrebuiltAgentCardExamples-client` | 预编译 `agentcard-client` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 9 | `a2a-agentcard/TestExampleProcessDirUsesConfiguredRoot` | 子进程目录独立、位于配置根下且各自包含 `log/` 与 `POLARIS_E2E_CASE_ROOT` | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 10 | `a2a-agentcard/TestA2AAgentCardExampleAcrossProcesses` | 3 个 Provider 子进程（Agent A、Agent B v1/v2）+ 1 个 Client 子进程，跨进程双版本调用 | Polaris、4 个子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 11 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-10` | 1.0 AgentCard 单卡三接口：JSON-RPC 1.0、JSON-RPC 0.3、HTTP+JSON 1.0 均可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 12 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-03` | 0.3 顶层字段与 `additionalInterfaces`，同一实例三接口可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 13 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-no-serve` | `-no-serve` 不监听业务端口，`ai-agent-card` 与文件字节完全一致 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
+| 14 | `a2a-v0/TestA2AV02RegistrationDiscoveryCallAndPullMonitoring` | AgentCard 0.3 + 接口协议 0.2.5 选择、`message/send` / `message/stream`、完成上报与 Pull 指标 5 组/35 样本 | Polaris、loopback A2A v0.2.5 | [`a2a-v0/test.zh_CN.md`](a2a-v0/test.zh_CN.md) |
+| 15 | `monitoring/TestPullCallMetrics` | mock Polaris + loopback fixture 下 Pull 指标精确 8 组/56 样本与七项指标值 | 无（进程内 mock 与 loopback） | [`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md) |
+| 16 | `monitoring/TestPushCallMetrics` | v2 Push 批次路径、版本/上下文/批次/完成分钟头、七项指标、Agent/MCP 隔离、v1 微服务旧路径 | 无（本地 Pushgateway 协议接收端） | [`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md) |
+| 17 | `harness/TestValidateSkillOwnership` | Skill 归属 `owner`/`run.id` 校验与身份不一致拒绝 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
+| 18 | `harness/TestSkillPublishNotBeforeCrossesSecondBoundary` | Skill 发布等待跨秒逻辑 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
+| 19 | `harness/TestCaseRuntimeUsesConfiguredRoot` | 用例日志目录、LocalCache 持久化目录隔离 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
+| 20 | 真实监控验证（默认 `push` + `success`） | 真实 Polaris 注册/发现/调用，Pushgateway 接收 Agent 与 MCP v2 批次；可选 Pull 验证指标内容 | Polaris、真实示例二进制、Pushgateway | [`monitoring/README.zh_CN.md`](monitoring/README.zh_CN.md) |
 
 `TestA2AAutoDiscoverySearchInvalidationAndInvocation` 在 `a2a.test` 中还有一份
 使用测试内 raw gRPC 目录的实现；`verify_all.sh` 通过 `case_specs` 跳过它，
@@ -297,7 +300,7 @@ Skill，并在 `t.Cleanup` 中删除自己创建的资源；共享 namespace 保
 | a2a | `gan-e2e-<run-id>-a2a` |
 | a2a-auto-discovery | `gan-e2e-<run-id>-auto-billing`、`-auto-order`、`-auto-coordinator`（仅本地，不注册） |
 | mcp | `gan-e2e-<run-id>-mcp`、`gan-e2e-<run-id>-mcp-lifecycle` 及其 MCP Contract |
-| skill | `gan-e2e-<run-id>-skill-agent`、已发布 Skill `gan-e2e-<run-id>-skill@1.0.0` |
+| skill | `gan-e2e-<run-id>-skill-agent`、`gan-e2e-<run-id>-mounted-skill-agent`、已发布 Skill `gan-e2e-<run-id>-skill@1.0.0`、`gan-e2e-<run-id>-mounted-skill@1.0.0` |
 | a2a-agentcard | `gan-e2e-<run-id>-agent-a`、`-agent-b`、`-agentcard-10`、`-agentcard-03`、`-agentcard-noserve` |
 | a2a-v0 | `gan-e2e-<run-id>-a2a-v0` |
 | 真实监控 | `gan-monitor-<run-id>-agent`、`gan-monitor-<run-id>-mcp` 及该轮独占版本的 MCP Contract |
@@ -530,7 +533,7 @@ integration/.logs/
   且字段校验通过（见“云端 Push 监控验证”第 9 步）。
 - Pull 监控：合并后的 `pull.metrics` 精确匹配所选场景的序列数、样本数和七项
   指标值。
-- 使用 `--monitoring-mode=none` 时，只要求 18 个测试二进制用例全部通过。
+- 使用 `--monitoring-mode=none` 时，只要求 19 个测试二进制用例全部通过。
 
 ### 建议排查顺序
 

@@ -20,8 +20,9 @@ Options:
   --run-id=id            Shared run ID for all retained services
   --namespace=name       Polaris namespace (default go-agent-naming-e2e)
   --suite=list           Comma-separated suites to start:
-                         a2a,a2a-auto-discovery,mcp,skill,a2a-agentcard,
+                         a2a,a2a-auto-discovery,mcp,skill,skill-mounted,a2a-agentcard,
                          a2a-v0,agentcard-10,agentcard-03,agentcard-noserve
+                         (skill selects both skill and skill-mounted)
   --start-timeout=secs   Wait for each suite to print its KEEP marker
   --bin-dir=DIR          Use prebuilt integration binaries
   -h, --help             Show this help
@@ -127,6 +128,9 @@ should_start() {
     fi
     case ",${SUITE_FILTER}," in
         *",${suite},"*) return 0 ;;
+        *",skill,"*)
+            [[ "${suite}" == "skill" || "${suite}" == "skill-mounted" ]] && return 0
+            ;;
         *) return 1 ;;
     esac
 }
@@ -256,6 +260,7 @@ declare -a STARTED=()
 suite_package() {
     case "$1" in
         a2a-auto-discovery) printf 'a2a-auto-discovery' ;;
+        skill-mounted) printf 'skill' ;;
         agentcard-10|agentcard-03|agentcard-noserve) printf 'a2a-agentcard' ;;
         *) printf '%s' "$1" ;;
     esac
@@ -293,7 +298,8 @@ start a2a -run '^TestA2ARegistrationDiscoveryStreamingAndCancellation$'
 start a2a-auto-discovery \
     -run '^TestA2AAutoDiscoverySearchInvalidationAndInvocation$'
 start mcp -run '^TestMCPMetadataContractDiscoveryAndPool$'
-start skill
+start skill -run '^TestPublishedSkillInstallAndModelInjection$'
+start skill-mounted -run '^TestMountedSkillRefreshAfterRegistration$'
 start a2a-agentcard \
     -run '^TestA2AAgentCardExampleAcrossProcesses$'
 start a2a-v0 \

@@ -21,6 +21,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/agent"
 	"trpc.group/trpc-go/trpc-agent-go/event"
 	"trpc.group/trpc-go/trpc-agent-go/model"
+	agentskill "trpc.group/trpc-go/trpc-agent-go/skill"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 )
 
@@ -216,5 +217,97 @@ func assistantResponse(content string) *model.Response {
 				Content: content,
 			},
 		}},
+	}
+}
+
+// SkillCommandAgent is a deterministic A2A Agent that reads from a dynamic
+// Skill Repository on every request. It answers /skill-list and /skill <name>.
+type SkillCommandAgent struct {
+	Name       string
+	Repository func() agentskill.Repository
+}
+
+// Info implements agent.Agent.
+func (a *SkillCommandAgent) Info() agent.Info {
+	return agent.Info{Name: a.Name, Description: "Deterministic Skill command integration agent"}
+}
+
+// Tools implements agent.Agent.
+func (*SkillCommandAgent) Tools() []tool.Tool { return nil }
+
+// SubAgents implements agent.Agent.
+func (*SkillCommandAgent) SubAgents() []agent.Agent { return nil }
+
+// FindSubAgent implements agent.Agent.
+func (*SkillCommandAgent) FindSubAgent(string) agent.Agent { return nil }
+
+// Run implements agent.Agent.
+func (a *SkillCommandAgent) Run(
+	ctx context.Context,
+	invocation *agent.Invocation,
+) (<-chan *event.Event, error) {
+	if invocation == nil {
+		return nil, errors.New("invocation is required")
+	}
+	out := make(chan *event.Event, 4)
+	go func() {
+		defer close(out)
+		reply := a.reply(strings.TrimSpace(invocation.Message.Content))
+		emit := func(response *model.Response) bool {
+			select {
+			case out <- event.NewResponseEvent(invocation.InvocationID, a.Name, response):
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		if !emit(&model.Response{
+			ID:   invocation.InvocationID,
+			Done: true,
+			Choices: []model.Choice{{
+				Message: model.NewAssistantMessage(reply),
+			}},
+		}) {
+			return
+		}
+		emit(&model.Response{
+			Object: model.ObjectTypeRunnerCompletion,
+			Done:   true,
+		})
+	}()
+	return out, nil
+}
+
+func (a *SkillCommandAgent) reply(message string) string {
+	var repository agentskill.Repository
+	if a.Repository != nil {
+		repository = a.Repository()
+	}
+	switch {
+	case message == "/skill-list":
+		if repository == nil {
+			return "No skills"
+		}
+		summaries := repository.Summaries()
+		if len(summaries) == 0 {
+			return "No skills"
+		}
+		names := make([]string, 0, len(summaries))
+		for _, summary := range summaries {
+			names = append(names, summary.Name)
+		}
+		return strings.Join(names, "\n")
+	case strings.HasPrefix(message, "/skill "):
+		name := strings.TrimSpace(strings.TrimPrefix(message, "/skill "))
+		if repository == nil {
+			return "Skill not found: " + name
+		}
+		skill, err := repository.Get(name)
+		if err != nil {
+			return "Skill not found: " + name
+		}
+		return skill.Summary.Name + "\n\n" + skill.Body
+	default:
+		return "Echo: " + message
 	}
 }

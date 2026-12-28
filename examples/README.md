@@ -11,7 +11,7 @@ Agent with a deterministic stub.
 | --- | --- | --- |
 | [a2a](./a2a) | An LLM Agent served over A2A, registered with AgentCard metadata, discovered and called through Polaris | Yes |
 | [mcp](./mcp) | An MCP server with a real Service Contract; an Agent discovers it through Polaris and uses its tools over A2A | Yes |
-| [skill](./skill) | Publish a Skill to Polaris; an LLM Agent installs it, loads it with `skill_load`, and serves A2A | Yes |
+| [skill](./skill) | Publish a Skill; `agent` loads it with an LLM `skill_load`, while `dynamic-agent` needs no LLM and hot-reloads Skills mounted after registration | `agent`: yes; `dynamic-agent`: no |
 | [a2a-agentcard](./a2a-agentcard) | Registered Agent A calls two live versions of registered Agent B without an LLM | No |
 | [a2a-auto-discovery](./a2a-auto-discovery) | An LLM coordinator searches the Agent catalog and invokes a selected A2A Agent | Yes |
 | [monitoring](./monitoring) | A2A and MCP call metrics from deterministic replay or an LLM Agent answering questions with MCP tools; Pull by default, Push optional | Optional |
@@ -25,8 +25,9 @@ multi-version flow.
 - Go 1.21 or newer.
 - A Polaris deployment with AI Registry, MCP Service Contract, and Skill
   Registry support.
-- An OpenAI-compatible model endpoint for `a2a`, `mcp`, `skill`, and the
-  monitoring question mode. Deterministic monitoring replay needs no LLM key.
+- An OpenAI-compatible model endpoint for `a2a`, `mcp`, `skill/agent`, and the
+  monitoring question mode. `skill/dynamic-agent` and deterministic monitoring
+  replay need no LLM key.
 
 Common environment variables:
 
@@ -65,6 +66,11 @@ The `a2a-agentcard` example has no model dependency:
 ```bash
 ./examples/a2a-agentcard/verify.sh --polaris-server "$POLARIS_SERVER"
 ```
+
+`skill/dynamic-agent` also has no model dependency: publish the Skill, start the
+dynamic Agent, and verify mounted Skill reload through `/skill-list` and
+`/skill <name>`. See [examples/skill/README.md](./skill/README.md) for the full
+flow.
 
 The dynamic discovery coordinator requires the
 `polaris_agent_discovery` build tag. The module requires the official

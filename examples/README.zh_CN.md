@@ -10,7 +10,7 @@ Agent Skill 如何组合使用，而不是用确定性桩替代 Agent。
 | --- | --- | --- |
 | [a2a](./a2a) | LLM Agent 通过 A2A 暴露；写入 AgentCard 元数据；Client 经北极星发现并调用 | 需要 |
 | [mcp](./mcp) | MCP Server 上报真实 Service Contract；Agent 经北极星发现 MCP 并通过 A2A 提供工具型 Agent | 需要 |
-| [skill](./skill) | 向北极星发布 Skill；LLM Agent 安装后用 `skill_load` 加载，并通过 A2A 提供服务 | 需要 |
+| [skill](./skill) | 发布 Skill；`agent` 用 LLM `skill_load` 加载，`dynamic-agent` 无需 LLM，在 Agent 注册后挂载 Skill 并动态热加载 | `agent` 需要；`dynamic-agent` 不需要 |
 | [a2a-agentcard](./a2a-agentcard) | 已注册 Agent A 调用两个不同版本的已注册 Agent B，不需要 LLM | 不需要 |
 | [a2a-auto-discovery](./a2a-auto-discovery) | LLM 协调者搜索 Agent 目录并调用选中的 A2A Agent | 需要 |
 | [monitoring](./monitoring/README.zh_CN.md) | 确定性回放或通过 LLM Agent 提问产生 A2A、MCP 调用监控；默认 Pull，可切 Push | 可选 |
@@ -22,8 +22,8 @@ Agent Skill 如何组合使用，而不是用确定性桩替代 Agent。
 
 - Go 1.21 或更新版本。
 - 支持 AI Registry、MCP Service Contract 和 Skill Registry 的北极星环境。
-- `a2a`、`mcp`、`skill` 以及 monitoring 提问模式需要一个 OpenAI 兼容的模型服务；
-  monitoring 的确定性回放不需要 LLM key。
+- `a2a`、`mcp`、`skill/agent` 以及 monitoring 提问模式需要一个 OpenAI 兼容的模型
+  服务；`skill/dynamic-agent` 和 monitoring 的确定性回放不需要 LLM key。
 
 常用环境变量：
 
@@ -62,6 +62,10 @@ go run ./examples/mcp/client
 ```bash
 ./examples/a2a-agentcard/verify.sh --polaris-server "$POLARIS_SERVER"
 ```
+
+`skill/dynamic-agent` 也不依赖模型：先发布 Skill，再启动动态挂载 Agent，
+通过 `/skill-list`、`/skill <name>` 验证挂载后热生效，完整步骤见
+[examples/skill/README.zh_CN.md](./skill/README.zh_CN.md)。
 
 动态发现协调者需要 `polaris_agent_discovery` 构建标签。模块已在 `go.mod`
 中直接依赖官方 `github.com/polarismesh/polaris-go v1.8.1-0.20261225024342-65bb1dc0bee5`

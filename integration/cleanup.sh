@@ -149,6 +149,7 @@ if [[ -n "${RUN_ID}" ]]; then
     cleanup_add_service "gan-e2e-${RUN_ID}-mcp" true
     cleanup_add_service "gan-e2e-${RUN_ID}-mcp-lifecycle" true
     cleanup_add_service "gan-e2e-${RUN_ID}-skill-agent"
+    cleanup_add_service "gan-e2e-${RUN_ID}-mounted-skill-agent"
     cleanup_add_service "gan-e2e-${RUN_ID}-agent-a"
     cleanup_add_service "gan-e2e-${RUN_ID}-agent-b"
     cleanup_add_service "gan-e2e-${RUN_ID}-agentcard-10"
@@ -156,6 +157,7 @@ if [[ -n "${RUN_ID}" ]]; then
     cleanup_add_service "gan-e2e-${RUN_ID}-agentcard-noserve"
     cleanup_add_service "gan-e2e-${RUN_ID}-a2a-v0"
     cleanup_add_skill "gan-e2e-${RUN_ID}-skill"
+    cleanup_add_skill "gan-e2e-${RUN_ID}-mounted-skill"
 fi
 
 if ((${#REMAINING_ARGS[@]})); then

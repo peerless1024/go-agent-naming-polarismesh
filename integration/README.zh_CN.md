@@ -10,7 +10,7 @@
 | [a2a](./a2a) | 北极星、loopback A2A | AgentCard metadata、发现、单次调用、流式输出、取消、动态 Agent 搜索与调用 |
 | [a2a 真实目录](#真实-agent-自动搜索) | 支持类型过滤的北极星 Agent 目录、loopback A2A | `polaris-go` `AgentDiscoveryAPI`、选中 Agent 调用、候选失效、跳数限制、懒加载 SubAgent handoff |
 | [mcp](./mcp) | 北极星、loopback MCP | MCP metadata、Service Contract、发现、Pool 工具调用 |
-| [skill](./skill) | 北极星 Skill 数据面、loopback A2A | 发布、安装、Repository、`skill_load` 注入模型请求 |
+| [skill](./skill) | 北极星 Skill 数据面、loopback A2A | 发布、安装、Repository、`skill_load` 注入模型请求，以及 Agent 注册后通过 `/skill-list`、`/skill <name>` 验证挂载 Skill 动态刷新生效 |
 | [a2a-agentcard](./a2a-agentcard) | 北极星、loopback A2A | 已注册 Agent A 调用两个版本的 Agent B；Provider 默认模式验证北极星 AI 注册中心的 AgentCard 1.0/0.3 多协议增强 |
 | [a2a-v0](./a2a-v0) | 北极星、loopback A2A v0.2.5 | AgentCard 0.2.5 接口选择、v0 `message/send` / `message/stream`、完成上报和 Pull 指标准确性 |
 | [monitoring](./monitoring) | 仅回环测试服务 | A2A、MCP 的 Pull 数值准确性和 Push 推送成功 |
@@ -286,6 +286,9 @@ run ID 和进程 manifest 保存在 `integration/.retained/<run-id>/`。该命�
 `verify_auto_discovery.sh --keep`。retained 运行器在 SSH 断开后仍会保留进程，
 并在出现 KEEP 标记后返回。A2A 自动搜索用例会在同一个 retained 测试进程中
 保留协调者、两个 Provider、SDK 连接、心跳和远端注册。
+`--suite=skill` 会同时启动 `skill`（published 显式引用）和 `skill-mounted`
+（Agent 注册后挂载并动态刷新）两个 retained 进程；只保留后者可用
+`--suite=skill-mounted`。
 
 无需 Polaris 地址，直接停止 retained 进程：
 

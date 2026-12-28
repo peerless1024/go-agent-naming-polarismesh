@@ -8,6 +8,7 @@ source "${COMMON_DIR}/cleanup_common.sh"
 cleanup_init skill
 CLEANUP_SKILL_OWNER="${POLARIS_EXAMPLE_SKILL_OWNER:-trpc-agent-naming-polarismesh-examples}"
 cleanup_add_service "${SKILL_AGENT_SERVICE:-trpc.polaris.examples.skill-agent}"
+cleanup_add_service "${DYNAMIC_SKILL_AGENT_SERVICE:-trpc.polaris.examples.dynamic-skill-agent}"
 cleanup_add_skill "${SKILL_NAME:-polaris-greeting}"
 
 cleanup_usage() {

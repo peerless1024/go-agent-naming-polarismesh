@@ -11,7 +11,7 @@ remote Polaris deployment.
 | [a2a](./a2a) | Polaris, loopback A2A | AgentCard metadata, discovery, unary call, streaming, cancellation, dynamic Agent search and invocation |
 | [a2a real catalog](#real-agent-discovery) | Polaris type-filtered Agent catalog, loopback A2A | `polaris-go` `AgentDiscoveryAPI`, selected Agent invocation, invalidation, hop limit, lazy SubAgent handoff |
 | [mcp](./mcp) | Polaris, loopback MCP | MCP metadata, Service Contract, discovery, Pool tool call |
-| [skill](./skill) | Polaris Skill data plane, loopback A2A | Publish, install, repository assembly, `skill_load` model injection |
+| [skill](./skill) | Polaris Skill data plane, loopback A2A | Publish, install, repository assembly, `skill_load` model injection, and mounted Skill dynamic refresh verified through `/skill-list` and `/skill <name>` after Agent registration |
 | [a2a-agentcard](./a2a-agentcard) | Polaris, loopback A2A | Registered Agent A calls two versioned Agent B instances; the provider's default mode validates the Polaris AI Registry AgentCard 1.0/0.3 multi-protocol enhancement |
 | [a2a-v0](./a2a-v0) | Polaris, loopback A2A v0.2.5 | AgentCard 0.2.5 interface selection, v0 `message/send` / `message/stream`, completion reporting, and Pull metric accuracy |
 | [monitoring](./monitoring) | Loopback fixtures only | Pull metric accuracy and successful Push delivery for A2A and MCP calls |
@@ -313,6 +313,9 @@ For cloud verification, prefer `run_retained.sh` over
 disconnection and returns after the KEEP marker. The A2A auto-discovery case
 keeps its coordinator, two providers, SDK connections, heartbeats, and remote
 registrations in one retained test process.
+`--suite=skill` starts both `skill` (published explicit references) and
+`skill-mounted` (registered Agent with manual mount and dynamic refresh)
+retained processes; use `--suite=skill-mounted` to retain only the mounted case.
 
 Stop the retained processes without requiring a Polaris endpoint:
 
