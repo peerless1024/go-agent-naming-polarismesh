@@ -56,7 +56,7 @@ Environment variables:
 | `POLARIS_SKILL_TOKEN` | Skill token | fallback to `POLARIS_TOKEN` |
 | `POLARIS_SERVICE_TOKEN` | Registration token | fallback to `POLARIS_TOKEN` |
 | `POLARIS_E2E_NAMESPACE` | Test namespace | `go-agent-naming-e2e` |
-| `POLARIS_E2E_RUN_ID` | Run identifier | timestamp + random suffix |
+| `POLARIS_E2E_RUN_ID` | Run identifier | timestamp + process ID |
 | `POLARIS_E2E_TIMEOUT` | Per-operation timeout | `30s` |
 | `POLARIS_PUSHGATEWAY_ADDRESS` | Pushgateway origin for push monitoring | `http://<POLARIS_SERVER>:9091` |
 | `PUSHGATEWAY_TOKEN` | Optional Pushgateway bearer token | empty |
@@ -82,11 +82,12 @@ Build every integration suite, AgentCard example, and monitoring binary before r
 make -C integration build
 ```
 
-This writes `integration/bin/<os>-<arch>/`. Runtime scripts only execute these
-binaries; they do not call `go test` or `go build`.
-`verify_auto_discovery.sh` is the source-checkout exception: it builds its
-dedicated binary when it is missing. The cloud package already contains that
-binary and does not require Go.
+This writes `integration/bin/<os>-<arch>/`. `verify_all.sh` and
+`run_retained.sh` only execute these binaries; they do not call `go test` or
+`go build`. `verify_auto_discovery.sh` builds its dedicated binary when it is
+missing, and the standalone monitoring runners build their binaries from a
+source checkout when no packaged binary is present. Cloud packages already
+contain these binaries and do not require Go.
 
 ```bash
 export POLARIS_SERVER=your-polaris-host

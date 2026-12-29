@@ -91,17 +91,17 @@ v2 窗口发布。
 
 ## 本地连接真实 Polaris
 
-该套件使用 Pull 模式，不依赖更新后的 Pushgateway：
+该套件使用 Pull 模式，不依赖 Pushgateway：
 
 ```bash
-POLARIS_SERVER=193.112.239.40 \
+POLARIS_SERVER=your-polaris-host \
 go test -tags=integration -count=1 -v ./integration/a2a-v0
 ```
 
 云端包包含 `a2a-v0.test`，使用相同环境运行：
 
 ```bash
-POLARIS_SERVER=193.112.239.40 \
+POLARIS_SERVER=your-polaris-host \
 integration/bin/linux-amd64/a2a-v0.test \
   -test.count=1 -test.v -test.timeout=10m
 ```

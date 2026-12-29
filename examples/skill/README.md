@@ -99,7 +99,7 @@ go run ./examples/skill/client \
 # Expected: No skills
 ```
 
-In Polarisk Console, open namespace `go-agent-naming-examples`, find
+In Polaris Console, open namespace `go-agent-naming-examples`, find
 `trpc.polaris.examples.dynamic-skill-agent`, and mount `polaris-greeting@1.0.0`
 from the Skill Mount page (or write the same `extended_metadata` through
 `AgentAPI.MountSkills` / the management API). The Provider keeps running; wait

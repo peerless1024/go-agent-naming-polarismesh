@@ -247,7 +247,7 @@ upstream_rq_min_timeout
 | 包 | 打包命令 | 产物 | 入口 | 验证内容 |
 | --- | --- | --- | --- | --- |
 | 监控专用包 | `./integration/monitoring/build-materials.sh --target linux/amd64` | `integration/monitoring/.build/dist/go-agent-naming-monitoring-linux-amd64.zip` | `run-local-pull.sh`、`run-cloud-push.sh` | 真实 Polaris 的 Pull 指标内容；真实网关是否接收 v2 批次 |
-| 仓库级 integration 包 | `./integration/build-materials.sh --target=linux/amd64`，或 `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin.zip` | `integration/verify_all.sh` | 真实 Polaris 全套套件、`monitoring.test` 回归，以及真实监控验证（默认 Push，可选 Pull/none） |
+| 仓库级 integration 包 | `./integration/build-materials.sh --target=linux/amd64`，或 `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin-<YYYYMMDD-HHMMSS>.zip` | `integration/verify_all.sh` | 真实 Polaris 全套套件、`monitoring.test` 回归，以及真实监控验证（默认 Push，可选 Pull/none） |
 
 integration 包会在 `integration/bin/<os>-<arch>/` 下包含测试二进制、监控二进制
 （`agent-provider`、`mcp-server`、`monitoring-caller`、`scenario-endpoints`、

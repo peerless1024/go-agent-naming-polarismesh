@@ -21,6 +21,7 @@ The implementation is organized by domain, following the layout used by
 `trpc-agent-go`:
 
 - `agent/`: Runtime, lifecycle, options, and provider integration.
+- `agentapi/`: adapter-owned AI Agent service management API backed by Console.
 - `agentcard/`: A2A AgentCard building, validation, and metadata encoding.
 - `config/`: adapter configuration and Skill references.
 - `naming/`: Polaris discovery, sticky selection, and A2A client resolution.
@@ -29,6 +30,9 @@ The implementation is organized by domain, following the layout used by
 - `server/a2a/`: A2A server construction.
 - `internal/`: errors, metrics, and test helpers.
 - Root package: a thin compatibility facade over the domain packages.
+
+The root package keeps compatibility entry points such as
+`trpcagentpolaris.New(...)`; new code can import the domain packages directly.
 
 ## Requirements
 
@@ -366,6 +370,12 @@ Published and mounted repositories can refresh atomically through
 `SkillFailureThreshold`, `SkillListLimit`, `SkillMaxSkills`, and
 `SkillCacheMaxAge` bound failures, pagination, capacity, and stale cache repair.
 
+See [`examples/skill`](examples/skill) for two runnable flows: `agent` installs
+one explicit `names` reference and loads it with an LLM `skill_load`, while
+`dynamic-agent` starts with `mounted` mode and no Skills, then hot-reloads
+Skills mounted on its registered `AI_AGENT` service through Console or
+`AgentAPI` without restarting.
+
 `MountSkillsReplace` defaults to true in `DefaultConfig`: replacement mounts and
 installs only the explicit set, including an empty set to clear old references.
 Merge mounts submit only the configured ID, name, and version. An explicit
@@ -511,8 +521,8 @@ Pass it through `agent.WithAgentAPI` when `EnsureService` is enabled. Without
 Console, writes return `ErrCodeServiceWriteUnsupported`; instance registration
 through go-naming remains available. Console request models, configuration, and
 transport are adapter-owned. Destroy releases only adapter-owned resources, not
-the borrowed SDK context. Final-Skill clearing still requires server support for
-explicit empty extended metadata.
+the borrowed SDK context. Final-Skill clearing still requires Polaris `v2.2.0.0`
+or newer for explicit empty extended metadata support.
 
 ## Lifecycle
 
@@ -549,23 +559,26 @@ golangci-lint run ./...
 
 ## Runnable Examples
 
-The examples follow the runnable style of `trpc-agent-go`: a real LLM Agent,
-a real Agent Runner, and a real Polaris AI Registry.
+The examples follow the runnable style of `trpc-agent-go`: a real Agent Runner
+and a real Polaris AI Registry, with either an LLM Agent or a deterministic
+Agent per role.
 
 | Example | What it demonstrates | LLM key |
 | --- | --- | --- |
 | [examples/a2a](examples/a2a) | AgentCard registration, Polaris discovery, A2A unary/streaming | Yes |
 | [examples/mcp](examples/mcp) | MCP metadata, Service Contract, discovery, and tool calls | Yes |
-| [examples/skill](examples/skill) | Skill publish, install, repository assembly, and `skill_load` | Yes |
+| [examples/skill](examples/skill) | Publish a Skill; `agent` loads it with an LLM `skill_load`, while `dynamic-agent` needs no LLM and hot-reloads Skills mounted after registration | `agent`: yes; `dynamic-agent`: no |
 | [examples/a2a-agentcard](examples/a2a-agentcard) | Registered Agent A calls two versioned Agent B instances | No |
+| [examples/a2a-auto-discovery](examples/a2a-auto-discovery) | An LLM coordinator searches the Agent catalog and invokes a selected A2A Agent | Yes |
 | [examples/monitoring](examples/monitoring) | A2A and MCP call metrics from deterministic replay or an LLM Agent answering questions with MCP tools; Pull by default, Push optional | Optional |
 
-The A2A, MCP, and Skill examples, and the monitoring question mode, require an
-OpenAI-compatible model endpoint. Deterministic monitoring replay needs no LLM
-key.
+The `a2a`, `mcp`, `skill/agent`, and `a2a-auto-discovery` examples, and the
+monitoring question mode, require an OpenAI-compatible model endpoint.
+`skill/dynamic-agent` and deterministic monitoring replay need no LLM key.
 Every example requires a Polaris host at runtime.
 Provider examples and `examples/monitoring` have a `cleanup.sh` with `--dry-run`,
-`--force`, and `--delete-service` support. The monitoring question mode
+`--force`, and `--delete-service` support. The Skill cleanup script removes both
+Skill Agent services and the published Skill. The monitoring question mode
 registers an `AI_AGENT` service; deterministic replay registers no resources.
 The `a2a-agentcard` provider defaults to the Polaris AI Registry AgentCard
 1.0/0.3 multi-protocol enhancement; explicit `-role agent-a|agent-b` selects
@@ -576,17 +589,23 @@ the multi-version flow.
 The [monitoring suite](integration/monitoring/test.md) runs on loopback:
 Pull checks the metrics, and Push checks that the receiver accepts the request.
 
-`integration/` contains focused real-service suites for A2A, MCP, Skill, and
-the registered `a2a-agentcard` flow. They use deterministic or scripted
+`integration/` contains focused real-service suites for A2A, A2A 0.2.x, dynamic
+Agent discovery, MCP, Skill (published install and mounted dynamic refresh),
+and the registered `a2a-agentcard` flow. They use deterministic or scripted
 models, so no LLM API key is required. The Polaris host must be supplied
 through `POLARIS_SERVER`; Discovery, Console, and Skill ports default to 8091,
-8090, and 8094. Tests use a dedicated
-`go-agent-naming-e2e` namespace and unique per-run resources.
+8090, and 8094. Tests use a dedicated `go-agent-naming-e2e` namespace and
+unique per-run resources.
 
 ```bash
 export POLARIS_SERVER=your-polaris-host
 bash integration/verify_all.sh
 ```
+
+`verify_all.sh` runs the suites and then real monitoring verification: Push
+against `http://$POLARIS_SERVER:9091` by default, with
+`--monitoring-mode=pull` for Pull content checks or `--monitoring-mode=none` to
+skip monitoring. Use `--pushgateway-address` when the gateway is elsewhere.
 
 Each test creates uniquely named services and Skills, then deregisters and
 deletes only its own resources in `t.Cleanup`. The shared namespace is

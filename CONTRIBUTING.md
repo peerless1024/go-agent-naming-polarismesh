@@ -22,10 +22,10 @@ Contributions are welcome through GitHub issues and pull requests.
   before submitting code changes. Use `go test -race -count=1 ./...` for
   concurrency, cancellation, or lifecycle changes. Document any check that
   could not be run.
-- When changing A2A, MCP, Skill, AgentCard registration, discovery, or cleanup,
-  also run the relevant real-service suite from `integration/`. Use
-  `integration/verify_all.sh` with a reachable `POLARIS_SERVER`, and document
-  the run ID, result, and cleanup outcome.
+- When changing A2A, MCP, Skill, AgentCard registration, discovery, call
+  monitoring, or cleanup, also run the relevant real-service suite from
+  `integration/`. Use `integration/verify_all.sh` with a reachable
+  `POLARIS_SERVER`, and document the run ID, result, and cleanup outcome.
 - Keep `examples/` focused on user-facing runnable flows. Put comprehensive
   failure-path and lifecycle verification in `integration/`; keep English and
   `*.zh_CN.md` guidance synchronized.

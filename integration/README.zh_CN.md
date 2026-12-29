@@ -52,7 +52,7 @@ LLM；`mcp` 直接通过适配层 Pool 调用 MCP 工具。因此整套测试不
 | `POLARIS_SKILL_TOKEN` | Skill token | 回退到 `POLARIS_TOKEN` |
 | `POLARIS_SERVICE_TOKEN` | 注册 token | 回退到 `POLARIS_TOKEN` |
 | `POLARIS_E2E_NAMESPACE` | 测试 namespace | `go-agent-naming-e2e` |
-| `POLARIS_E2E_RUN_ID` | 运行标识 | 时间戳 + 随机后缀 |
+| `POLARIS_E2E_RUN_ID` | 运行标识 | 时间戳 + 进程号 |
 | `POLARIS_E2E_TIMEOUT` | 单次操作超时 | `30s` |
 | `POLARIS_PUSHGATEWAY_ADDRESS` | Push 监控的 Pushgateway 地址 | `http://<POLARIS_SERVER>:9091` |
 | `PUSHGATEWAY_TOKEN` | 可选的 Pushgateway Bearer Token | 空 |
@@ -77,9 +77,11 @@ go test -race -count=1 -v ./integration/monitoring
 make -C integration build
 ```
 
-产物位于 `integration/bin/<os>-<arch>/`。运行脚本只执行这些二进制，不会再调用
-`go test` 或 `go build`。`verify_auto_discovery.sh` 是源码目录中的例外：
-专用二进制不存在时会自动构建。云端压缩包已经包含该二进制，不需要 Go。
+产物位于 `integration/bin/<os>-<arch>/`。`verify_all.sh` 和 `run_retained.sh`
+只执行这些二进制，不会再调用 `go test` 或 `go build`。
+`verify_auto_discovery.sh` 在专用二进制不存在时会自动构建；独立的监控运行脚本
+在源码目录找不到打包二进制时也会用 Go 构建。云端压缩包已经包含这些二进制，
+不需要 Go。
 
 ```bash
 export POLARIS_SERVER=your-polaris-host

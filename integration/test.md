@@ -449,7 +449,7 @@ bash integration/monitoring/run-cloud-push.sh \
 
 `--monitoring-mode=pull` 时套件结束后调用 `run-local-pull.sh`，使用真实 Polaris
 和真实示例二进制，验证主调端 `GET http://127.0.0.1:<metrics-port>/metrics` 的
-指标内容。Pull 不要求目标 Pushgateway 为新版。
+指标内容。Pull 不依赖 Pushgateway。
 
 执行步骤：
 

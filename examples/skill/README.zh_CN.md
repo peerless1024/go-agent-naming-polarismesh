@@ -104,7 +104,7 @@ go run ./examples/skill/client \
   -message "/skill-list"
 ```
 
-在 Polarisk Console 的 `go-agent-naming-examples` namespace 中找到
+在 Polaris Console 的 `go-agent-naming-examples` namespace 中找到
 `trpc.polaris.examples.dynamic-skill-agent`，进入「Skill 挂载」页面挂载
 `polaris-greeting@1.0.0`（也可以通过 `AgentAPI.MountSkills` 等 Polaris 管理
 API 写入同一 `extended_metadata`）。Provider 无需重启，等待一个刷新周期后

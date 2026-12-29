@@ -1,6 +1,6 @@
 # Real A2A and MCP Call Monitoring Verification
 
-[English](README.md) | [中文](README.zh_CN.md)
+English | [中文](README.zh_CN.md)
 
 This directory contains two complementary verification layers:
 
@@ -264,7 +264,7 @@ For each real example call:
 | Bundle | Build command | Output | Entrypoint | What it verifies |
 | --- | --- | --- | --- | --- |
 | Monitoring bundle | `./integration/monitoring/build-materials.sh --target linux/amd64` | `integration/monitoring/.build/dist/go-agent-naming-monitoring-linux-amd64.zip` | `run-local-pull.sh`, `run-cloud-push.sh` | Pull metric content against real Polaris; whether a real gateway accepts v2 batches |
-| Repository integration bundle | `./integration/build-materials.sh --target=linux/amd64`, or `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin.zip` | `integration/verify_all.sh` | Suites against real Polaris, `monitoring.test` regression, and real monitoring verification (Push by default; Pull/none optional) |
+| Repository integration bundle | `./integration/build-materials.sh --target=linux/amd64`, or `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin-<YYYYMMDD-HHMMSS>.zip` | `integration/verify_all.sh` | Suites against real Polaris, `monitoring.test` regression, and real monitoring verification (Push by default; Pull/none optional) |
 
 The integration bundle carries the test binaries, monitoring binaries
 (`agent-provider`, `mcp-server`, `monitoring-caller`, `scenario-endpoints`,

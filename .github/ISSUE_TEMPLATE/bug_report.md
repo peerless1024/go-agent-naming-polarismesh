@@ -24,7 +24,7 @@ Describe the expected result and the actual result.
 - Go version:
 - OS and architecture:
 - Polaris server version:
-- A2A, MCP, or Skill component involved:
+- A2A, MCP, Skill, or call monitoring component involved:
 
 **Evidence**
 

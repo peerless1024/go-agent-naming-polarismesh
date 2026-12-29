@@ -18,6 +18,7 @@ Server、Service Contract、Client Pool 和 Watch。
 代码按领域分包，结构参考 `trpc-agent-go`：
 
 - `agent/`：Runtime、生命周期、Option 和 Provider 集成。
+- `agentapi/`：适配层自有的 AI Agent 服务管理 API，通过 Console 实现。
 - `agentcard/`：A2A AgentCard 构建、校验和 metadata 编码。
 - `config/`：适配层配置和 Skill 引用。
 - `naming/`：北极星发现、粘性选择和 A2A Client 解析。
@@ -335,6 +336,11 @@ SDK Context 也会将 Skill message/download 超时对齐到 `PolarisRequestTime
 完整快照，失败则保留上一份。`SkillFailureThreshold`、`SkillListLimit`、
 `SkillMaxSkills` 和 `SkillCacheMaxAge` 分别限制单项失败、分页、容量和陈旧缓存修复。
 
+可运行示例见 [`examples/skill`](examples/skill)：`agent` 显式安装 `names`
+引用并通过 LLM `skill_load` 加载；`dynamic-agent` 以 `mounted` 模式启动且初始没有
+Skill，注册后在 Console 或通过 `AgentAPI` 给 `AI_AGENT` 服务挂载 Skill，Runtime
+周期刷新即可热生效，无需重启。
+
 ## MCP
 
 可选 `mcp/` 包负责 `trpc-mcp-go` 适配，不把 MCP 框架类型下沉到根包或
@@ -407,11 +413,11 @@ SDKContext。各自的 `Close` 最多等一秒发送已接受的样本，超时�
 已经开始的 Reporter 调用可能在关闭后结束。Resolver 停止接收样本后才完成的 A2A
 调用仍正常交付业务结果。
 
-在北极星 SDK 配置中启用 `global.statReporter` 以导出指标。推送到 Pushgateway 时，
-将 Prometheus 上报器配置为 `push` 模式，并设置 `reportVersion: 2`。SDK 导出七项
-服务调用指标：调用量、成功量、4xx、5xx、总耗时、最大耗时和最小耗时，耗时使用
-小数毫秒。MCP 保持 `callee_method=tools/call` 并增加 `callee_tool`；Agent 样本使用
-`callee_instance_type=agent`，Tool 标签为空。
+在北极星 SDK 配置中启用 `global.statReporter` 以导出指标，并将 Prometheus
+上报器的 `reportVersion` 设为 `2`（Pull 与 Push 共用）。推送到 Pushgateway 时
+再将上报器配置为 `push` 模式。SDK 导出七项服务调用指标：调用量、成功量、4xx、5xx、
+总耗时、最大耗时和最小耗时，耗时使用小数毫秒。MCP 保持 `callee_method=tools/call`
+并增加 `callee_tool`；Agent 样本使用 `callee_instance_type=agent`，Tool 标签为空。
 
 可运行的完整示例见 [`examples/monitoring`](examples/monitoring/README.zh_CN.md)：
 提问模式配置 LLM API Key 后，通过向 Agent 提问驱动 MCP Tool 调用，同时上报两类调用监控，
@@ -445,7 +451,8 @@ defer agentAPI.Destroy()
 启用 `EnsureService` 时通过 `agent.WithAgentAPI` 注入。没有 Console 时写入返回
 `ErrCodeServiceWriteUnsupported`，经 go-naming 注册实例仍然可用。Console 请求模型、
 配置和 HTTP 实现归本扩展层；Destroy 只关闭扩展层资源，不销毁借用的 SDKContext。
-清空最后一个 Skill 仍依赖服务端支持显式空 extended metadata。
+清空最后一个 Skill 仍依赖 Polaris `v2.2.0.0` 或更新版本支持显式空
+extended metadata。
 
 ## 生命周期
 
@@ -476,22 +483,24 @@ golangci-lint run ./...
 
 ## 可运行示例
 
-示例沿用 `trpc-agent-go` 的运行方式：真实 LLM Agent、真实 Agent Runner 和
-真实北极星 AI Registry。
+示例沿用 `trpc-agent-go` 的运行方式：真实的 Agent Runner 和真实北极星
+AI Registry，每个角色使用 LLM Agent 或确定性 Agent。
 
 | 示例 | 展示内容 | 是否需要 LLM key |
 | --- | --- | --- |
 | [examples/a2a](examples/a2a) | AgentCard 注册、北极星发现、A2A 单次与流式调用 | 需要 |
 | [examples/mcp](examples/mcp) | MCP metadata、Service Contract、发现和工具调用 | 需要 |
-| [examples/skill](examples/skill) | Skill 发布、安装、Repository 组装和 `skill_load` | 需要 |
+| [examples/skill](examples/skill) | 发布 Skill；`agent` 使用 LLM `skill_load` 加载，`dynamic-agent` 无需 LLM，在注册后挂载 Skill 并动态热加载 | `agent` 需要；`dynamic-agent` 不需要 |
 | [examples/a2a-agentcard](examples/a2a-agentcard) | 已注册 Agent A 调用两个版本的 Agent B | 不需要 |
+| [examples/a2a-auto-discovery](examples/a2a-auto-discovery) | LLM 协调者搜索 Agent 目录并调用选中的 A2A Agent | 需要 |
 | [examples/monitoring](examples/monitoring/README.zh_CN.md) | 确定性回放或通过 LLM Agent 提问产生 A2A、MCP 调用监控；默认 Pull，可切 Push | 可选 |
 
-`a2a`、`mcp`、`skill` 以及 monitoring 提问模式需要一个 OpenAI 兼容的模型服务；
-monitoring 的确定性回放不需要 LLM key。所有示例运行时都必须提供北极星地址。
+`a2a`、`mcp`、`skill/agent`、`a2a-auto-discovery` 以及 monitoring 提问模式需要
+一个 OpenAI 兼容的模型服务；`skill/dynamic-agent` 和 monitoring 的确定性回放
+不需要 LLM key。所有示例运行时都必须提供北极星地址。
 提供端示例和 `examples/monitoring` 提供支持 `--dry-run`、`--force` 和
-`--delete-service` 的 `cleanup.sh`；monitoring 提问模式会注册 `AI_AGENT` 服务，
-确定性回放不注册资源。
+`--delete-service` 的 `cleanup.sh`；Skill 清理脚本会同时删除两个 Skill Agent
+服务和已发布 Skill。monitoring 提问模式会注册 `AI_AGENT` 服务，确定性回放不注册资源。
 `a2a-agentcard` Provider 默认验证北极星 AI 注册中心的 AgentCard 1.0/0.3
 多协议增强；显式设置 `-role agent-a|agent-b` 才进入多版本调用流程。
 
@@ -500,16 +509,21 @@ monitoring 的确定性回放不需要 LLM key。所有示例运行时都必须�
 [监控套件](integration/monitoring/test.zh_CN.md) 只使用本地回环，Pull 验证指标，
 Push 验证接收端成功接收。
 
-`integration/` 提供 A2A、MCP、Skill 以及已注册 `a2a-agentcard` 链路的
-真实服务套件。测试使用确定性或脚本化模型，不需要 LLM key。北极星地址必须
-通过 `POLARIS_SERVER` 提供；Discovery、Console、Skill 端口默认分别为
-8091、8090、8094。测试使用隔离的
+`integration/` 提供 A2A、A2A 0.2.x、动态 Agent 发现、MCP、Skill（published 安装
+与 mounted 动态刷新）以及已注册 `a2a-agentcard` 链路的真实服务套件。测试使用
+确定性或脚本化模型，不需要 LLM key。北极星地址必须通过 `POLARIS_SERVER` 提供；
+Discovery、Console、Skill 端口默认分别为 8091、8090、8094。测试使用隔离的
 `go-agent-naming-e2e` namespace 和逐轮唯一资源名。
 
 ```bash
 export POLARIS_SERVER=your-polaris-host
 bash integration/verify_all.sh
 ```
+
+`verify_all.sh` 先运行套件，再执行真实监控验证：默认以 Push 模式推送到
+`http://$POLARIS_SERVER:9091`；`--monitoring-mode=pull` 改为 Pull 指标内容验证，
+`--monitoring-mode=none` 跳过监控；网关不在默认地址时使用
+`--pushgateway-address`。
 
 每个测试创建带 run ID 的服务和 Skill，并在 `t.Cleanup` 中只反注册、删除
 自己创建的资源；共享 namespace 保留。套件说明和环境变量见

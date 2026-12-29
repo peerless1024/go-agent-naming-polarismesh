@@ -99,17 +99,17 @@ completion values captured before they entered the SDK.
 
 ## Run Locally Against Real Polaris
 
-The suite uses Pull mode, so it does not require the updated Pushgateway:
+The suite uses Pull mode, so it does not require a Pushgateway:
 
 ```bash
-POLARIS_SERVER=193.112.239.40 \
+POLARIS_SERVER=your-polaris-host \
 go test -tags=integration -count=1 -v ./integration/a2a-v0
 ```
 
 The cloud package contains `a2a-v0.test`; run it with the same environment:
 
 ```bash
-POLARIS_SERVER=193.112.239.40 \
+POLARIS_SERVER=your-polaris-host \
 integration/bin/linux-amd64/a2a-v0.test \
   -test.count=1 -test.v -test.timeout=10m
 ```

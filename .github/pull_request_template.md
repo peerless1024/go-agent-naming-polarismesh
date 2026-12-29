@@ -12,6 +12,7 @@ Describe the behavior changed and why.
 - [ ] Naming / Discovery
 - [ ] Skill Repository
 - [ ] MCP / Service Contract
+- [ ] Call monitoring / A2A v0
 - [ ] AgentAPI / Console
 - [ ] Configuration
 - [ ] Examples / Documentation

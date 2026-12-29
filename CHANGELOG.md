@@ -54,7 +54,9 @@ All notable changes to this project will be documented in this file.
 - Serialize MCP connector requests with bounded, cancellable admission, retain
   initialization capabilities, and collect/project only declared contract
   capabilities. Disable unsafe independent Streamable HTTP GET SSE while keeping
-  POST SSE and legacy SSE. Use MCP v0.0.17 for safe stdio process shutdown.
+  POST SSE and legacy SSE. Use the pinned `trpc-mcp-go`
+  v0.0.21-0.20261216110200-917cbba41c25 revision for raw Tool declarations,
+  session cleanup, and safe stdio process shutdown.
 - Preserve complete discovered AgentCards and default streaming behavior, reject
   malformed interface versions without panic, advance Skill pagination by raw
   windows, and start/drain Skill refreshes within Runtime lifecycle ownership.
@@ -93,3 +95,37 @@ All notable changes to this project will be documented in this file.
   `invoke_agent`, run-scoped candidate IDs, catalog revalidation, selected-only
   instance resolution, static fallback, lazy SubAgents, trusted hop-chain
   middleware, and a build-tagged Polaris catalog adapter.
+- Report A2A Agent and MCP `tools/call` completions through the Polaris
+  `ConsumerAPI` with the seven v2 service-call metrics, bounded background
+  reporting queues, rate-limited warnings, and a one-second drain on `Close`.
+- Capture the actual MCP `tools/call` POST status, including large bodies and
+  task submissions, while excluding `tasks/get` polling and redirected GETs;
+  normalize invalid, overflow, and reserved Tool labels while keeping the raw
+  name in `ToolCallCompletion`.
+- Support A2A 0.2.x clients with v0 option factories, preserved v0 endpoint
+  paths and AgentCard identity, v1-only auto-discovery selection, and non-2xx
+  HTTP status propagation to completion reporting. Depend on the official
+  `trpc-a2a-go` v0.2.x and v2 modules without `replace` directives.
+- Add runnable Pull/Push call monitoring examples with deterministic replay and
+  LLM question mode, loopback `/chat`, `/trigger`, and `/healthz` endpoints,
+  loopback regression tests, real-Polaris Pull and cloud Push runners, a mixed
+  failure and latency scenario, and A2A v0.2.x integration coverage.
+- Adapt AI Agent service writes to Polaris server-injected `disable-discover`
+  metadata: creation omits the key and accepts the server value, while updates
+  preserve the existing value unless explicitly set.
+- Remove the temporary Push gateway batch-semantics option, accept bare HTTP 200
+  or 202 responses for v2 Push, pin the official `polaris-go` revision with
+  #305 and #306, and authenticate the built-in Agent catalog with the SDKContext
+  `global.serverConnector.token`.
+- Run real monitoring verification from `integration/verify_all.sh`, defaulting
+  to Push with Pull and none modes, and document the cloud test flow in
+  `integration/test.md`.
+- Append a build timestamp to integration package archives so repeated builds
+  do not overwrite earlier packages.
+- Add a deterministic no-LLM `examples/skill/dynamic-agent` that starts without
+  mounted Skills and hot-reloads Skills mounted after registration, plus the
+  real-Polaris `TestMountedSkillRefreshAfterRegistration` case and
+  `skill-mounted` retained-suite wiring.
+- Surface Console business errors from the Skill publisher, extend cleanup
+  scripts for the dynamic Agent, and update bilingual example and integration
+  documentation for dynamic mounting.

@@ -3,9 +3,9 @@ English | [Chinese](README.zh_CN.md)
 # Examples
 
 These examples follow the runnable style of `trpc-agent-go`: one small Go
-program per role, a real Agent Runner, and a real Polaris AI Registry. They
-show how A2A, MCP, and Agent Skills work together rather than replacing the
-Agent with a deterministic stub.
+program per role, a real Agent Runner, and a real Polaris AI Registry. Most
+roles use an LLM Agent; deterministic examples cover AgentCard fan-out, mounted
+Skill reload, and monitoring replay.
 
 | Example | What it demonstrates | LLM key |
 | --- | --- | --- |
@@ -25,24 +25,31 @@ multi-version flow.
 - Go 1.21 or newer.
 - A Polaris deployment with AI Registry, MCP Service Contract, and Skill
   Registry support.
-- An OpenAI-compatible model endpoint for `a2a`, `mcp`, `skill/agent`, and the
-  monitoring question mode. `skill/dynamic-agent` and deterministic monitoring
-  replay need no LLM key.
+- An OpenAI-compatible model endpoint for `a2a`, `mcp`, `skill/agent`,
+  `a2a-auto-discovery`, and the monitoring question mode. `skill/dynamic-agent`
+  and deterministic monitoring replay need no LLM key.
 
 Common environment variables:
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `POLARIS_SERVER` | Polaris host | required |
-| `POLARIS_GRPC_PORT` | Discovery gRPC port | `8091` |
-| `POLARIS_HTTP_PORT` | Console HTTP port | `8090` |
-| `POLARIS_SKILL_GRPC_PORT` | Skill gRPC port | `8094` |
-| `POLARIS_TOKEN` | Discovery token | empty |
+| `POLARIS_TOKEN` | Polaris SDK token and Console fallback token | empty |
+| `POLARIS_SERVICE_TOKEN` | Instance registration token | empty |
 | `POLARIS_CONSOLE_TOKEN` | Console token | fallback to `POLARIS_TOKEN` |
 | `POLARIS_SKILL_TOKEN` | Skill token | fallback to `POLARIS_TOKEN` |
+| `POLARIS_GRPC_PORT` | Discovery gRPC port for shell helpers and `examples/monitoring` | `8091` |
+| `POLARIS_HTTP_PORT` | Console HTTP port for shell helpers and `examples/monitoring` | `8090` |
+| `POLARIS_SKILL_GRPC_PORT` | Skill gRPC port for shell helpers | `8094` |
 | `OPENAI_API_KEY` | Model API key | required by LLM examples |
 | `OPENAI_BASE_URL` | OpenAI-compatible endpoint | provider default |
 | `MODEL_NAME` | Model name | `deepseek-chat` |
+
+The other Go examples take ports from flags instead: `-polaris-port` (default
+`8091`), `-console-port` (default `8090`), and `-skill-port` (default `8094`)
+where applicable. `POLARIS_CONSOLE_TOKEN` and `POLARIS_SKILL_TOKEN` fall back
+to `POLARIS_TOKEN`; set `POLARIS_SERVICE_TOKEN` explicitly when instance
+registration uses separate credentials.
 
 All LLM examples use `openai.New` from `trpc-agent-go`, so the standard
 `OPENAI_*` environment variables apply.
@@ -95,9 +102,10 @@ confirmation prompt.
 The `a2a-auto-discovery` coordinator only consumes existing Agents, registers
 no remote resource, and has no cleanup script.
 
-The `a2a`, `mcp`, and `skill` programs run in the foreground; stop them with
-`Ctrl+C` before deleting remote resources. `a2a-agentcard/verify.sh` tracks its
-detached Agent A/B processes, and `a2a-agentcard/cleanup.sh --force` stops them.
+The `a2a`, `mcp`, and `skill` Agent/provider programs run in the foreground;
+stop them with `Ctrl+C` before deleting remote resources.
+`a2a-agentcard/verify.sh` tracks its detached Agent A/B processes, and
+`a2a-agentcard/cleanup.sh --force` stops them.
 
 ```bash
 ./examples/a2a/cleanup.sh --dry-run
@@ -117,7 +125,9 @@ writes.
 ## Integration
 
 [`integration/`](../integration) contains automated real-service checks for
-the three protocols and the retained `a2a-agentcard` flow. They use
+A2A (including v0.2.x and dynamic discovery), MCP, published and mounted Skill
+flows, the registered `a2a-agentcard` flow, and call monitoring. They use
 deterministic or scripted models, so they do not need an LLM key. See the
 [integration guide](../integration/README.md). The local
-[monitoring tests](../integration/monitoring/test.md) exercise both reporting modes.
+[monitoring tests](../integration/monitoring/test.md) exercise both reporting
+modes.

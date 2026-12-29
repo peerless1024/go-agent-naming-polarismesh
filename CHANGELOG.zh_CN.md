@@ -51,7 +51,9 @@
   使用的连接器，并将 MCP 结果级错误上报为失败。
 - MCP Connector 请求串行执行，排队支持取消与超时，保留初始化能力，并仅采集、
   投影已声明的契约能力。禁用不安全的独立 Streamable HTTP GET SSE，保留
-  POST SSE 及旧版 SSE；使用 MCP v0.0.17 修正 stdio 进程关闭竞争。
+  POST SSE 及旧版 SSE；使用固定的 `trpc-mcp-go`
+  v0.0.21-0.20261216110200-917cbba41c25 版本获取原始 Tool 声明、清理会话并修正
+  stdio 进程关闭竞争。
 - 发现结果保留完整 AgentCard 和默认流式行为，非法接口版本不再触发 panic；
   Skill 分页按原始窗口推进，刷新器的启动、关闭和任务排空由 Runtime 统一管理。
 - Resolver 的回退、粘性 caller 和候选实例状态按协议 binding 隔离，避免一个
@@ -84,3 +86,28 @@
 - 增加默认关闭的动态 Agent 发现，提供 `discover_agents` 和 `invoke_agent`、
   按运行隔离的候选 ID、目录复核、只查询选中实例、静态回退、懒加载
   SubAgent、可信跳数调用链中间件，以及按构建标签隔离的 Polaris 目录适配。
+- 通过北极星 `ConsumerAPI` 上报 A2A Agent 与 MCP `tools/call` 调用完成结果，
+  导出七项 v2 服务调用指标，并为每个 Resolver 和 Pool 增加有界后台队列、限频
+  告警以及 `Close` 时最多一秒的排空等待。
+- 通过 MCP 请求方法 context 采集真实的 `tools/call` POST 状态，支持大请求和
+  Tasks 提交，排除 `tasks/get` 轮询与重定向后的 GET；非法、溢出和保留 Tool
+  标签归一化后写入指标，`ToolCallCompletion` 保留原始 Tool 名。
+- 支持 A2A 0.2.x 客户端选项工厂，保留 v0 endpoint 路径和 AgentCard 身份，仅让
+  v1 自动发现选择兼容接口，并把非 2xx HTTP 状态传递给完成上报。直接依赖官方
+  `trpc-a2a-go` v0.2.x 与 v2 模块，不使用 `replace`。
+- 增加可运行的 Pull/Push 调用监控示例，包含确定性回放与 LLM 提问模式、回环
+  `/chat`、`/trigger`、`/healthz` 端点、本地回环回归测试、真实 Polaris Pull
+  与云端 Push 运行器、mixed 失败与耗时场景，以及 A2A v0.2.x 集成测试覆盖。
+- 适配北极星服务端注入的 `disable-discover` 元数据：创建 AI Agent 服务时不再
+  发送该键并接受服务端返回值，更新时未显式指定则保留现有值。
+- 移除临时的 Push 网关批次语义开关，v2 Push 接受裸 HTTP 200 或 202；固定包含
+  #305 与 #306 的官方 `polaris-go` 版本；内置 Agent 目录使用 SDKContext 的
+  `global.serverConnector.token` 鉴权。
+- `integration/verify_all.sh` 在套件之后执行真实监控验证，默认 Push，可选 Pull
+  或 none；新增中文云端测试说明 `integration/test.md`。
+- integration 部署包文件名追加构建时间戳，重复构建不会覆盖旧包。
+- 增加无需 LLM 的确定性示例 `examples/skill/dynamic-agent`：以 mounted 模式启动且
+  初始没有挂载 Skill，注册后挂载并热加载；同时增加真实 Polaris 集成用例
+  `TestMountedSkillRefreshAfterRegistration` 与 `skill-mounted` retained 套件接线。
+- Skill 发布器透出 Console 业务错误，清理脚本覆盖动态 Agent，并同步更新动态挂载
+  的双语示例与集成测试文档。
