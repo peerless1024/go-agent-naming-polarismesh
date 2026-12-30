@@ -76,7 +76,7 @@ integration/cloud/dist/go-agent-naming-integration-<os>-<arch>-bin-<YYYYMMDD-HHM
 `PACKAGE-INFO.txt` 记录 `format`、`package`、`built_at`、`git_branch`、`git_commit`、
 `git_dirty`、`execution=binary`、`target`、`binary_dir`、
 `monitoring_mode_default=push`、`monitoring_scenario_default=success` 以及
-自动发现运行器使用的二进制和标签。其中两个 `monitoring_*_default` 字段仅供
+报告入口和自动发现运行器使用的二进制与标签。其中两个 `monitoring_*_default` 字段仅供
 人工核对与排障，`run-e2e.sh` 不读取它们；实际默认值在 `run-e2e.sh` 中，
 可用环境变量或命令行参数覆盖。监控二进制与其它二进制位于同一个
 `binary_dir`。脚本不会写入 Token 或带凭据的地址。
@@ -134,6 +134,7 @@ bash integration/cloud/run-retained.sh --help
 | `POLARIS_E2E_TOTAL_TIMEOUT` | 每个用例二进制的 `-test.timeout` | `20m` |
 | `POLARIS_E2E_LOG_DIR` | 汇总与用例日志根目录 | `integration/cloud/.logs` |
 | `POLARIS_E2E_BIN_DIR` | 预编译二进制目录 | `integration/bin/<os>-<arch>` |
+| `POLARIS_E2E_ARCHIVE_DIR` | 自动日志归档输出目录 | `integration/cloud/dist` |
 | `POLARIS_PUSHGATEWAY_ADDRESS` | Push 监控网关地址 | `http://<POLARIS_SERVER>:9091` |
 | `POLARIS_MONITORING_MODE` | 监控模式：`push`、`pull`、`none` | `push` |
 | `POLARIS_MONITORING_SCENARIO` | 监控场景：`success`、`mixed` | `success` |
@@ -178,6 +179,7 @@ bash integration/cloud/run-e2e.sh --retain
 | `--monitoring-mode=push|pull|none` | 监控验证模式，默认 `push` |
 | `--monitoring-scenario=success|mixed` | 监控场景，默认 `success` |
 | `--pushgateway-address=URL` | Push 模式网关地址，必须以 `http://` 或 `https://` 开头 |
+| `--no-archive` | 不自动生成日志归档；结果报告仍会生成 |
 | `-v` / `--verbose` | 透传 `-test.v` 到每个用例进程 |
 | `-h` / `--help` | 显示帮助 |
 
@@ -398,11 +400,23 @@ bash integration/monitoring/run-local-pull.sh \
    `--polaris-server`、`--polaris-grpc-port`、`--polaris-http-port`、
    `--namespace`、`--run-id`、`--scenario`、`--bin-dir`、`--log-dir`，Push 模式
    追加 `--pushgateway-address`；`--retain` 时追加 `--keep-processes`。监控日志位于
-   `integration/cloud/.logs/<run-id>-push/` 或 `<run-id>-pull/`。
-9. 退出时普通模式调用 `fixtures.sh cleanup` 删除自动创建的共享 Skill；
-   `--retain` 保留 fixture 与状态文件。
-10. 所有套件和监控都成功时退出码为 0；任一阶段失败退出码非零。汇总日志写入
-   `integration/cloud/.logs/<run-id>.log`。
+   `integration/cloud/.logs/<run-id>-push/` 或 `<run-id>-pull/`，并写入
+   `monitoring/result.json`、`monitoring/summary.json`，记录通过状态、
+   `metrics_verified`、series 和 samples。
+9. 每个用例结束（或 retained 用例到达/未到达 `KEEP` 标记）时写入
+   `<suite>/<case>/result.json`，记录状态、退出码、是否 retained、耗时和日志
+   相对路径；列表失败、无用例或 SDK-backed 自动发现未运行也会写入失败记录。
+10. 退出时普通模式调用 `fixtures.sh cleanup` 删除自动创建的共享 Skill；
+    `--retain` 保留 fixture 与状态文件。随后写入
+    `integration/cloud/.logs/<run-id>/manifest.json`，调用
+    `summarize-results.sh --collect` 生成 `summary.json` 和 `analysis.txt`，并在
+    终端打印完整报告。报告包含开始/结束时间、退出码、passed/failed 总数、
+    每个用例状态和退出码、监控指标验证结果及 series/samples。
+11. 默认在报告生成后调用 `pack-logs.sh` 生成
+    `integration/cloud/dist/go-agent-naming-logs-<run-id>.tar.gz` 与同名
+    `.sha256`；`--no-archive` 可关闭该步骤。所有套件和监控都成功且报告/归档
+    步骤成功时退出码为 0；任一阶段失败退出码非零。汇总日志写入
+    `integration/cloud/.logs/<run-id>.log`。
 
 注意：`run-e2e.sh` 只执行部署包中已存在的二进制，不会在云端调用 `go test`
 或 `go build`；`verify-auto-discovery.sh` 在源码目录且二进制缺失时会自动构建，
@@ -527,10 +541,14 @@ success、4xx、5xx、总耗时、最大耗时和最小耗时。
 integration/cloud/.logs/
 ├── <run-id>.log                         # 汇总日志
 ├── <run-id>/
+│   ├── manifest.json                    # 运行元数据、起止时间、退出码、fixture 状态
+│   ├── summary.json                     # 聚合 passed/failed、逐用例结果与监控指标
+│   ├── analysis.txt                     # 终端打印的完整可读报告
 │   ├── fixtures.json                    # 共享 Skill 归属状态
 │   ├── fixtures.env                     # POLARIS_SKILL_* 导出值
 │   ├── fixtures-prepare.log
 │   ├── fixtures-cleanup.log
+│   ├── <suite>/<case>/result.json       # 单用例状态、退出码、retained、耗时、日志路径
 │   ├── a2a/<case>/log/<case>.log
 │   ├── a2a/<case>/processes/
 │   ├── a2a-auto-discovery/<case>/...
@@ -538,7 +556,8 @@ integration/cloud/.logs/
 │   ├── skill/<case>/...
 │   ├── a2a-agentcard/<case>/...
 │   ├── a2a-v0/<case>/...
-│   ├── monitoring/<case>/...
+│   ├── monitoring/result.json           # 监控阶段结果行
+│   ├── monitoring/summary.json          # metrics_verified / series / samples
 │   └── harness/<case>/...
 ├── <run-id>-push/                       # 默认 Push 真实监控（或 -pull）
 │   ├── run.log
@@ -572,7 +591,11 @@ integration/cloud/.logs/
 
 ### 判定标准
 
-- `run-e2e.sh` 返回退出码 0，且 `integration/cloud/.logs/<run-id>.log` 中每个
+- `run-e2e.sh` 返回退出码 0，`manifest.json` 的 `exit_code` 为 0，且
+  `summary.json` 中 `failed` 为 0、没有 `missing_results`。
+- `analysis.txt` 中每个选中的测试二进制用例都有 `passed` 行；失败用例记录
+  非零 `code`，retained 用例在到达 `KEEP` 标记后记录 `retained=true`。
+- `integration/cloud/.logs/<run-id>.log` 中每个
   `[verify] suite=... case=...` 对应的进程均无失败输出。
 - 每个选中的测试二进制用例进程退出码为 0；`-test.count=1` 下无重复执行。
 - 默认 Push 监控：`push-agent.accepted.json` 与 `push-mcp.accepted.json` 均存在
@@ -583,20 +606,24 @@ integration/cloud/.logs/
 
 ### 建议排查顺序
 
-1. `integration/cloud/.logs/<run-id>.log` 查找首个 `[verify] FAIL` 或非零退出用例。
-2. 进入对应用例目录：`log/<case>.log` → 子进程 `processes/*/log/*.log` →
+1. `analysis.txt` 先看总数、失败用例和退出码；再看 `summary.json` 的逐用例
+   状态和 `manifest.json` 的起止时间/fixture/归档信息。
+2. 进入对应用例目录查看 `result.json`、`log/<case>.log` → 子进程
+   `processes/*/log/*.log` →
    `polaris/backup/`。
-3. 监控 Push：`<run-id>-push/run.log` → `push.acceptance.log` →
+3. `integration/cloud/.logs/<run-id>.log` 查找首个 `[verify] FAIL` 或非零退出用例。
+4. 监控 Push：`<run-id>-push/run.log` → `push.acceptance.log` →
    `push-relay.log` → `push-agent.accepted.json` / `push-mcp.accepted.json` →
    `push-receipts/` → Provider、MCP、Caller 日志。
-4. 监控 Pull：`<run-id>-pull/run.log` → `pull.verify.log` → `pull.headers` →
+5. 监控 Pull：`<run-id>-pull/run.log` → `pull.verify.log` → `pull.headers` →
    `pull.metrics` → `pull.windows/` → Provider、MCP、Caller 日志。
-5. 资源与清理：`state.env`、`processes.tsv`、服务实例/Contract 响应；异常时再
+6. 资源与清理：`state.env`、`processes.tsv`、服务实例/Contract 响应；异常时再
    结合 `cleanup.sh` 与 monitoring `cleanup.sh` 的 dry-run 输出。
 
 ### 日志回传
 
-打包日志并排除敏感文件（retained env、`.cloud-state`、`.DS_Store`）：
+`run-e2e.sh` 默认会自动打包日志并生成 `.sha256`，排除敏感文件（retained env、
+`.cloud-state`、`.DS_Store`）；传入 `--no-archive` 可关闭。也可以手动重新打包：
 
 ```bash
 bash integration/cloud/pack-logs.sh --run-id cloud-verify-01
@@ -604,7 +631,9 @@ bash integration/cloud/pack-logs.sh --run-id cloud-verify-01
 
 默认输出 `integration/cloud/dist/go-agent-naming-logs-<run-id>.tar.gz`，包含
 `integration/cloud/.retained/<run-id>/`、`integration/cloud/.logs/<run-id>.log`、
-`integration/cloud/.logs/<run-id>*/` 以及可选的 `--source` 目录。
+`integration/cloud/.logs/<run-id>*/`（包括 `manifest.json`、`summary.json`、
+`analysis.txt` 和逐用例 `result.json`）以及可选的 `--source` 目录；同时写出
+`<archive>.sha256`，可按终端打印的 `verify` 命令校验。
 
 ## 清理与异常恢复
 

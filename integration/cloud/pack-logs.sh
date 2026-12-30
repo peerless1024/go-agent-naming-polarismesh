@@ -161,5 +161,10 @@ fi
 
 printf '[logs] output: %s\n' "${OUTPUT}"
 if [[ -n "${checksum}" ]]; then
+    checksum_file="${OUTPUT}.sha256"
+    checksum_tmp="${checksum_file}.tmp.$$"
+    printf '%s  %s\n' "${checksum}" "$(basename "${OUTPUT}")" > "${checksum_tmp}"
+    mv -f "${checksum_tmp}" "${checksum_file}"
     printf '[logs] sha256: %s\n' "${checksum}"
+    printf '[logs] checksum: %s\n' "${checksum_file}"
 fi

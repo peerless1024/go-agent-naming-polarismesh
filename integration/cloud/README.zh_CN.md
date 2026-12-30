@@ -54,6 +54,7 @@ LLM；`mcp` 直接通过适配层 Pool 调用 MCP 工具。因此整套测试不
 | `POLARIS_E2E_NAMESPACE` | 测试 namespace | `go-agent-naming-e2e` |
 | `POLARIS_E2E_RUN_ID` | 运行标识 | 自动生成（时间戳 + 进程号），无需手工传入 |
 | `POLARIS_E2E_TIMEOUT` | 单次操作超时 | `30s` |
+| `POLARIS_E2E_ARCHIVE_DIR` | 自动日志归档输出目录 | `integration/cloud/dist` |
 | `POLARIS_PUSHGATEWAY_ADDRESS` | Push 监控的 Pushgateway 地址 | `http://<POLARIS_SERVER>:9091` |
 | `PUSHGATEWAY_TOKEN` | 可选的 Pushgateway Bearer Token | 空 |
 | `POLARIS_MONITORING_MODE` | 监控验证模式：`push`、`pull` 或 `none` | `push` |
@@ -162,6 +163,7 @@ make -C integration build
 | `--monitoring-mode=push|pull|none` | 监控验证模式，默认 `push` |
 | `--monitoring-scenario=success|mixed` | 监控场景，默认 `success` |
 | `--pushgateway-address=URL` | Push 模式的 Pushgateway 地址，默认取 `POLARIS_PUSHGATEWAY_ADDRESS` 或 `http://<server>:9091` |
+| `--no-archive` | 不自动生成日志归档；结果报告仍会生成 |
 | `-v` | 输出详细测试日志 |
 
 ## 云上部署包
@@ -194,6 +196,7 @@ provider/client，因此云端不需要安装 Go。目标 OS/CPU 架构必须与
 - `integration/cloud/cleanup.sh`
 - `integration/cloud/pack-logs.sh`
 - `integration/cloud/fixtures.sh`
+- `integration/cloud/summarize-results.sh`
 - `integration/cloud/lib.sh`
 
 压缩包同时包含使用 `integration,polaris_agent_discovery` 和 `go.mod`
@@ -271,6 +274,22 @@ stdout/stderr 和 Polaris SDK 日志，`polaris/` 保存已持久化的 LocalCac
 `integration/cloud/.logs/<run-id>-push` 或 `<run-id>-pull`。
 相互独立的 AgentCard 子测试也使用单独的 case 目录。子进程使用该 case
 `processes/` 下的独立目录，并各自拥有 `log/` 和 `polaris/`。
+
+每次运行结束时（包括失败和 `--retain` 运行）都会生成并打印完整执行报告。
+人工可读报告位于 `integration/cloud/.logs/<run-id>/analysis.txt`；机器可读数据
+包括 `manifest.json`、`summary.json`、每个用例的
+`<suite>/<case>/result.json`，以及监控运行时的 `monitoring/result.json` 和
+`monitoring/summary.json`。报告包含开始/结束时间、退出码、通过/失败总数、
+每个用例的状态、退出码、是否保留、耗时和日志路径，以及监控验证结果与
+series/samples 数量。retained 用例到达 `KEEP` 标记后记为 passed 且
+`retained=true`；在标记前退出或超时的用例记录对应失败状态和退出码。
+
+默认还会在报告写完后生成
+`integration/cloud/dist/go-agent-naming-logs-<run-id>.tar.gz` 及对应的
+`.sha256` 校验文件。可用 `--no-archive` 跳过归档，或用
+`POLARIS_E2E_ARCHIVE_DIR` 指定其他输出目录。`summarize-results.sh` 可基于已有
+运行目录重新生成 `summary.json` 和 `analysis.txt`；`pack-logs.sh` 仍保留用于
+手动重新打包日志。
 
 汇总验证会将 `TestA2AAutoDiscoverySearchInvalidationAndInvocation` 路由到
 `a2a-auto-discovery.test`。该二进制使用 `integration,polaris_agent_discovery`

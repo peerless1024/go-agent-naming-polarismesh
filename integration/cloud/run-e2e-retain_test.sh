@@ -7,12 +7,25 @@ trap 'rm -rf "${scratch}"' EXIT
 export STUB_ROOT="${scratch}"
 export POLARIS_E2E_LOG_DIR="${scratch}/logs"
 export POLARIS_E2E_RETAINED_DIR="${scratch}/retained"
+export POLARIS_E2E_ARCHIVE_DIR="${scratch}/dist"
 export PATH="${scratch}/bin:${PATH}"
 mkdir -p \
     "${POLARIS_E2E_LOG_DIR}" \
     "${POLARIS_E2E_RETAINED_DIR}" \
+    "${POLARIS_E2E_ARCHIVE_DIR}" \
     "${scratch}/bin" \
     "${scratch}/remote-skills"
+
+verify_archive() {
+    local archive="$1"
+    local checksum="${archive}.sha256"
+    [[ -s "${archive}" && -s "${checksum}" ]]
+    if command -v sha256sum >/dev/null 2>&1; then
+        (cd "$(dirname "${archive}")" && sha256sum -c "$(basename "${checksum}")")
+    else
+        (cd "$(dirname "${archive}")" && shasum -a 256 -c "$(basename "${checksum}")")
+    fi
+}
 
 cat > "${scratch}/bin/curl" <<'STUB_CURL'
 #!/usr/bin/env bash
@@ -126,6 +139,10 @@ if [[ "${1:-}" == "-test.list" ]]; then
     esac
     exit 0
 fi
+if [[ -n "${STUB_FAIL_BINARY:-}" && "${name}" == "${STUB_FAIL_BINARY}" ]]; then
+    printf 'stub failure: %s\n' "${name}" >&2
+    exit 7
+fi
 if [[ -n "${POLARIS_E2E_KEEP_READY_FILE:-}" ]]; then
     printf 'KEEP: stub %s skill=%s@%s\n' \
         "${name}" "${POLARIS_SKILL_NAME:-}" "${POLARIS_SKILL_VERSION:-}" \
@@ -159,6 +176,29 @@ fixture_env="${POLARIS_E2E_LOG_DIR}/${run_id}/fixtures.env"
 [[ -f "${fixture_state}" && -f "${fixture_env}" ]]
 grep -Fq "shared fixture ready" "${scratch}/verify.log"
 
+run_dir="${POLARIS_E2E_LOG_DIR}/${run_id}"
+summary="${run_dir}/summary.json"
+manifest_json="${run_dir}/manifest.json"
+analysis="${run_dir}/analysis.txt"
+[[ -s "${summary}" && -s "${manifest_json}" && -s "${analysis}" ]]
+jq -e '
+    .passed == 8 and .failed == 0 and (.results | length) == 8 and
+    (.results | all(.status == "passed" and .retained == true and .code == 0))
+' "${summary}" >/dev/null
+jq -e --arg run_id "${run_id}" '
+    .run_id == $run_id and .retain == true and .exit_code == 0 and
+    .monitoring_mode == "none" and .fixtures.retained == true
+' "${manifest_json}" >/dev/null
+grep -Fq "# Polaris Go Agent Cloud E2E Result" "${scratch}/verify.log"
+grep -Fq "Result: 8 passed, 0 failed" "${scratch}/verify.log"
+grep -Fq "| a2a/TestA2ARegistrationDiscoveryStreamingAndCancellation | passed | 0 | yes |" \
+    "${scratch}/verify.log"
+[[ -s "${run_dir}/skill/TestPublishedSkillInstallAndModelInjection/result.json" ]]
+archive="${POLARIS_E2E_ARCHIVE_DIR}/go-agent-naming-logs-${run_id}.tar.gz"
+verify_archive "${archive}"
+tar -tzf "${archive}" | grep -Fq "logs/${run_id}/analysis.txt"
+tar -tzf "${archive}" | grep -Fq "logs/${run_id}/summary.json"
+
 while IFS=$'\t' read -r _label pid _log _test _start _command; do
     [[ "${_label}" == "label" || -z "${pid}" ]] && continue
     kill -0 "${pid}"
@@ -182,3 +222,70 @@ grep -Fq "[verify] PASS a2a/TestA2ARegistrationDiscoveryStreamingAndCancellation
     "${scratch}/verify.log"
 grep -Fq "retained manifest: ${manifest}" "${scratch}/verify.log"
 echo "[OK] run-e2e --retain shared fixture, auto run ID, manifest and cleanup verified"
+
+mkdir -p "${scratch}/fail-root/remote-skills"
+export STUB_ROOT="${scratch}/fail-root"
+fail_rc=0
+STUB_FAIL_BINARY="skill.test" \
+    POLARIS_E2E_LOG_DIR="${scratch}/fail-logs" \
+    POLARIS_E2E_RETAINED_DIR="${scratch}/fail-retained" \
+    POLARIS_SERVER=127.0.0.1 \
+    bash "${script_dir}/run-e2e.sh" \
+    --bin-dir="${scratch}/bin" \
+    --monitoring-mode=none \
+    --run-id=retain-failure-probe \
+    --retain > "${scratch}/fail-verify.log" 2>&1 || fail_rc=$?
+if [[ "${fail_rc}" -eq 0 ]]; then
+    echo "run-e2e --retain masked a failing retained case" >&2
+    exit 1
+fi
+grep -Fq "[verify] FAIL skill/TestPublishedSkillInstallAndModelInjection (exit=7)" \
+    "${scratch}/fail-verify.log"
+fail_run_dir="${scratch}/fail-logs/retain-failure-probe"
+[[ -s "${fail_run_dir}/summary.json" && -s "${fail_run_dir}/manifest.json" &&
+    -s "${fail_run_dir}/analysis.txt" ]]
+jq -e '
+    .passed == 7 and .failed == 1 and
+    ([.results[] | select(
+        .scenario == "skill/TestPublishedSkillInstallAndModelInjection" and
+        .status == "failed" and .code == 7
+    )] | length) == 1
+' "${fail_run_dir}/summary.json" >/dev/null
+jq -e '.exit_code != 0 and .retain == true' "${fail_run_dir}/manifest.json" >/dev/null
+grep -Fq "Result: 7 passed, 1 failed" "${scratch}/fail-verify.log"
+grep -Fq "| skill/TestPublishedSkillInstallAndModelInjection | failed | 7 |" \
+    "${scratch}/fail-verify.log"
+verify_archive "${POLARIS_E2E_ARCHIVE_DIR}/go-agent-naming-logs-retain-failure-probe.tar.gz"
+POLARIS_E2E_LOG_DIR="${scratch}/fail-logs" \
+    POLARIS_E2E_RETAINED_DIR="${scratch}/fail-retained" \
+    bash "${script_dir}/cleanup.sh" \
+    --run-id retain-failure-probe \
+    --delete-services --force \
+    --polaris-server 127.0.0.1 --polaris-http-port 8090 > "${scratch}/fail-cleanup.log"
+echo "[OK] run-e2e --retain preserves failing case exit status"
+
+plain_logs="${scratch}/plain-logs"
+plain_archive_dir="${scratch}/plain-dist"
+POLARIS_SERVER=127.0.0.1 \
+    POLARIS_E2E_LOG_DIR="${plain_logs}" \
+    POLARIS_E2E_RETAINED_DIR="${scratch}/plain-retained" \
+    POLARIS_E2E_ARCHIVE_DIR="${plain_archive_dir}" \
+    POLARIS_SKILL_NAME=shared-skill \
+    POLARIS_SKILL_VERSION=1.0.0 \
+    bash "${script_dir}/run-e2e.sh" \
+    --bin-dir="${scratch}/bin" \
+    --no-prepare-fixtures \
+    --monitoring-mode=none \
+    --no-archive \
+    --run-id=non-retain-report > "${scratch}/plain-verify.log" 2>&1
+plain_run_dir="${plain_logs}/non-retain-report"
+jq -e '
+    .passed == 8 and .failed == 0 and (.results | length) == 8 and
+    (.results | all(.status == "passed" and .retained == false and .code == 0))
+' "${plain_run_dir}/summary.json" >/dev/null
+jq -e '
+    .retain == false and .exit_code == 0 and .fixtures.external == true
+' "${plain_run_dir}/manifest.json" >/dev/null
+grep -Fq "Result: 8 passed, 0 failed" "${scratch}/plain-verify.log"
+[[ ! -e "${plain_archive_dir}/go-agent-naming-logs-non-retain-report.tar.gz" ]]
+echo "[OK] run-e2e report and --no-archive verified for non-retained runs"

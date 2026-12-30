@@ -95,6 +95,13 @@ jobs:
           bash integration/monitoring/cleanup_test.sh
           bash integration/monitoring/keep_processes_test.sh
 
+      - name: Run cloud integration shell regressions
+        run: |
+          bash integration/cloud/summarize-results_test.sh
+          bash integration/cloud/fixtures_test.sh
+          bash integration/cloud/cleanup_test.sh
+          bash integration/cloud/run-e2e-retain_test.sh
+
       - name: Upload coverage
         uses: codecov/codecov-action@v4
         continue-on-error: true

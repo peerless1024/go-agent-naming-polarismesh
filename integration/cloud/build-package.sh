@@ -191,6 +191,7 @@ fi
     printf 'entrypoint=integration/cloud/run-e2e.sh\n'
     printf 'cleanup_entrypoint=integration/cloud/cleanup.sh\n'
     printf 'fixtures_entrypoint=integration/cloud/fixtures.sh\n'
+    printf 'report_entrypoint=integration/cloud/summarize-results.sh\n'
     printf 'monitoring_mode_default=push\n'
     printf 'monitoring_scenario_default=success\n'
     printf 'auto_discovery_entrypoint=integration/cloud/verify-auto-discovery.sh\n'
@@ -207,6 +208,7 @@ required_files=(
     "integration/cloud/cleanup.sh"
     "integration/cloud/pack-logs.sh"
     "integration/cloud/fixtures.sh"
+    "integration/cloud/summarize-results.sh"
     "integration/cloud/lib.sh"
     "integration/Makefile"
     "integration/README.md"

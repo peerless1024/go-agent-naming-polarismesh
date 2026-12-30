@@ -58,6 +58,7 @@ Environment variables:
 | `POLARIS_E2E_NAMESPACE` | Test namespace | `go-agent-naming-e2e` |
 | `POLARIS_E2E_RUN_ID` | Run identifier | generated automatically (timestamp + process ID) |
 | `POLARIS_E2E_TIMEOUT` | Per-operation timeout | `30s` |
+| `POLARIS_E2E_ARCHIVE_DIR` | Output directory for the automatic log archive | `integration/cloud/dist` |
 | `POLARIS_PUSHGATEWAY_ADDRESS` | Pushgateway origin for push monitoring | `http://<POLARIS_SERVER>:9091` |
 | `PUSHGATEWAY_TOKEN` | Optional Pushgateway bearer token | empty |
 | `POLARIS_MONITORING_MODE` | Monitoring check: `push`, `pull`, or `none` | `push` |
@@ -173,6 +174,7 @@ make -C integration build
 | `--monitoring-mode=push|pull|none` | Monitoring verification; default `push` |
 | `--monitoring-scenario=success|mixed` | Monitoring scenario; default `success` |
 | `--pushgateway-address=URL` | Pushgateway origin for push monitoring; default `POLARIS_PUSHGATEWAY_ADDRESS` or `http://<server>:9091` |
+| `--no-archive` | Skip the automatic log archive; reports are still written |
 | `-v` | Verbose test output |
 
 ## Cloud Package
@@ -208,6 +210,7 @@ these cloud entrypoints:
 - `integration/cloud/cleanup.sh`
 - `integration/cloud/pack-logs.sh`
 - `integration/cloud/fixtures.sh`
+- `integration/cloud/summarize-results.sh`
 - `integration/cloud/lib.sh`
 
 It also contains `a2a-auto-discovery.test`, compiled with
@@ -290,6 +293,24 @@ After the suites it runs real monitoring verification via
 `integration/monitoring/run-cloud-push.sh` by default (or
 `run-local-pull.sh` for `--monitoring-mode=pull`), with monitoring logs under
 `integration/cloud/.logs/<run-id>-push` or `<run-id>-pull`.
+
+At the end of every run, including failed and `--retain` runs, the runner writes
+and prints a complete execution report. The human-readable report is
+`integration/cloud/.logs/<run-id>/analysis.txt`; machine-readable data is in
+`manifest.json`, `summary.json`, each case's `<suite>/<case>/result.json`, and
+`monitoring/result.json` plus `monitoring/summary.json` when monitoring runs.
+The report records start/finish time, exit code, passed/failed totals, every
+case's status, exit code, retained flag, duration and log path, and the
+monitoring verification result with series/sample counts. Retained cases that
+reach the `KEEP` marker are reported as passed with `retained=true`; cases that
+exit before the marker or time out are reported with their failure code.
+
+By default the runner also creates
+`integration/cloud/dist/go-agent-naming-logs-<run-id>.tar.gz` and its
+`.sha256` checksum file after writing the report. Use `--no-archive` to skip
+that step or `POLARIS_E2E_ARCHIVE_DIR` to choose another output directory.
+`summarize-results.sh` can regenerate `summary.json` and `analysis.txt` from a
+run directory; `pack-logs.sh` remains available for explicit repackaging.
 
 Aggregate verification routes
 `TestA2AAutoDiscoverySearchInvalidationAndInvocation` to
