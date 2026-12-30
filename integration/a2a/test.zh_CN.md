@@ -102,18 +102,18 @@ AI_AGENT Provider，并直接驱动适配层工具。
 服务端必须支持 `SERVICES + SERVICE_TYPE_AI_AGENT`；返回微服务条目的旧服务端
 会被识别为不支持，用例不会通过回退掩盖该能力缺失。
 
-使用 `integration/verify_auto_discovery.sh` 可以只构建并运行这个真实 SDK
+使用 `integration/cloud/verify-auto-discovery.sh` 可以只构建并运行这个真实 SDK
 目录用例。该脚本同样适用于云端压缩包；包内存在
 `a2a-auto-discovery.test` 时不需要 Go。
 
-`integration/verify_all.sh` 也会从 `a2a-auto-discovery.test` 运行该用例，
+`integration/cloud/run-e2e.sh` 也会从 `a2a-auto-discovery.test` 运行该用例，
 并在 `a2a.test` 中跳过同一用例。因此汇总真实服务验证会执行 SDK-backed
 目录，同时不会重复运行 raw gRPC 目录版本。
 
-运行器在 `integration/.logs/<run-id>-auto-discovery-run/` 中启动测试进程。
+运行器在 `integration/cloud/.logs/<run-id>-auto-discovery-run/` 中启动测试进程。
 该进程的 stdout/stderr 和 Polaris SDK 日志写入 `log/`，已持久化的
 LocalCache 数据写入 `polaris/`。运行器汇总日志仍写入
-`integration/.logs/<run-id>-auto-discovery.log`。
+`integration/cloud/.logs/<run-id>-auto-discovery.log`。
 
 ### [用例 2.1 搜索与调用]
 
@@ -136,6 +136,22 @@ SubAgent，并运行选中的 order Agent。
 `echo|v1.0.0|hello`。第二个 Provider 的实例进入 Consumer 缓存前，懒加载
 运行会按限定间隔重试。
 
+## 动态 Skill 挂载
+
+[dynamic_skill_e2e_test.go](dynamic_skill_e2e_test.go) 中的
+`TestDynamicSkillMountAfterRegistration` 是 `a2a/dynamic_skill` 真实用例：
+
+1. 创建 AI_AGENT 服务 `gan-e2e-<run-id>-a2a-dynamic-skill-agent`，并复用
+   `integration/cloud/fixtures.sh` 准备或外部提供的共享 Skill。
+2. Runtime 以 `SkillModeMounted` 启动，初始没有挂载；`/skill-list` 返回
+   `No skills`。
+3. 实例注册后，通过 Console `AgentAPI.MountSkills` 挂载该共享 Skill；归属
+   状态保存在云端 `fixtures.json`，用例本身不创建或删除 Skill。
+4. 不重启 Runtime，周期刷新后 `/skill-list` 和 `/skill <name>` 返回名称与
+   发布正文，且实例 ID、host、注册端口和业务端口均保持不变。
+
+该用例覆盖与 LangGraph/AgentScope `a2a/dynamic_skill` 相同的真实挂载语义。
+
 ## 验证方式
 
 测试断言：
@@ -151,19 +167,21 @@ SubAgent，并运行选中的 order Agent。
 
 ## 清理
 
-Provider 在 `t.Cleanup` 中反注册，AI_AGENT 服务随后删除；共享 namespace
-保留。
+Provider 在 `t.Cleanup` 中反注册，AI_AGENT 服务被删除；共享 Skill fixture
+由云端 `run-e2e.sh` 或 `cleanup.sh --delete-services` 清理，共享 namespace
+保留。`--retain` 时进程、服务和共享 Skill 保持到显式清理。
 
 ## 运行
 
 ```bash
 make -C integration build
 POLARIS_SERVER=your-polaris-host \
+  POLARIS_SKILL_NAME=<shared-skill-name> \
+  POLARIS_SKILL_VERSION=<active-version> \
   "integration/bin/$(go env GOOS)-$(go env GOARCH)/a2a.test" \
   -test.count=1 -test.v -test.timeout=10m
 
 # 真实 polaris-go AgentDiscoveryAPI：
-bash integration/verify_auto_discovery.sh \
-  --server=your-polaris-host \
-  --run-id=local-auto-discovery-01
+bash integration/cloud/verify-auto-discovery.sh \
+  --server=your-polaris-host
 ```

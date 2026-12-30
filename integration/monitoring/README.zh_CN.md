@@ -247,12 +247,12 @@ upstream_rq_min_timeout
 | 包 | 打包命令 | 产物 | 入口 | 验证内容 |
 | --- | --- | --- | --- | --- |
 | 监控专用包 | `./integration/monitoring/build-materials.sh --target linux/amd64` | `integration/monitoring/.build/dist/go-agent-naming-monitoring-linux-amd64.zip` | `run-local-pull.sh`、`run-cloud-push.sh` | 真实 Polaris 的 Pull 指标内容；真实网关是否接收 v2 批次 |
-| 仓库级 integration 包 | `./integration/build-materials.sh --target=linux/amd64`，或 `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin-<YYYYMMDD-HHMMSS>.zip` | `integration/verify_all.sh` | 真实 Polaris 全套套件、`monitoring.test` 回归，以及真实监控验证（默认 Push，可选 Pull/none） |
+| 仓库级 integration 包 | `./integration/cloud/build-package.sh --target=linux/amd64`，或 `make -C integration package TARGET=linux/amd64` | `integration/cloud/dist/go-agent-naming-integration-linux-amd64-bin-<YYYYMMDD-HHMMSS>.zip` | `integration/cloud/run-e2e.sh` | 真实 Polaris 全套套件、`monitoring.test` 回归，以及真实监控验证（默认 Push，可选 Pull/none） |
 
 integration 包会在 `integration/bin/<os>-<arch>/` 下包含测试二进制、监控二进制
 （`agent-provider`、`mcp-server`、`monitoring-caller`、`scenario-endpoints`、
 `scenario-caller`、`push-relay`）和 AgentCard provider/client。
-`integration/verify_all.sh` 会先运行套件，再执行真实监控验证，默认使用 Push；
+`integration/cloud/run-e2e.sh` 会先运行套件，再执行真实监控验证，默认使用 Push；
 传 `--monitoring-mode=pull` 或 `--monitoring-mode=none` 可改为 Pull 或跳过。
 Push 地址依次取 `--pushgateway-address`、`POLARIS_PUSHGATEWAY_ADDRESS`，最后
 回退到 `http://<POLARIS_SERVER>:9091`。监控专用包仍可用于只在根目录执行监控的
@@ -324,14 +324,14 @@ command -v bash curl jq awk cmp ps
 
    ```bash
    export POLARIS_SERVER=your-polaris-host
-   bash integration/verify_all.sh --run-id=cloud-verify-01
+   bash integration/cloud/run-e2e.sh
    ```
 
    依次执行 a2a、a2a-auto-discovery、mcp、skill、a2a-agentcard、a2a-v0、
    monitoring 和 harness，随后执行真实监控验证（默认调用
    `run-cloud-push.sh`）。目标北极星需支持 Agent 服务发现。脚本核对包的目标
-   平台，并将汇总日志写入 `integration/.logs/<run-id>.log`。经
-   `verify_all.sh` 调用监控时使用 `POLARIS_E2E_NAMESPACE`（默认
+   平台，并将汇总日志写入 `integration/cloud/.logs/<run-id>.log`。经
+   `run-e2e.sh` 调用监控时使用 `POLARIS_E2E_NAMESPACE`（默认
    `go-agent-naming-e2e`），而不是独立运行时的默认 `go-agent-naming-examples`。
 
 3. **真实 Pull 指标内容**（监控专用包根目录）：
@@ -425,9 +425,9 @@ push-mcp.accepted.json
 integration 包：
 
 ```bash
-bash integration/pack-logs.sh --run-id cloud-verify-01
-bash integration/cleanup.sh --run-id cloud-verify-01 \
-  --delete-service --force --polaris-server "$POLARIS_SERVER"
+bash integration/cloud/pack-logs.sh --run-id <run-id>
+bash integration/cloud/cleanup.sh --run-id <run-id> \
+  --delete-services --force --polaris-server "$POLARIS_SERVER"
 ```
 
 运行记录和服务归属见下文"服务名与清理"和"日志与证据"两节。
@@ -442,7 +442,7 @@ gan-monitor-<run-id>-mcp
 ```
 
 直接调用监控脚本时 namespace 默认是 `go-agent-naming-examples`。经
-`integration/verify_all.sh` 调用时会显式传入 `--namespace`，使用
+`integration/cloud/run-e2e.sh` 调用时会显式传入 `--namespace`，使用
 `POLARIS_E2E_NAMESPACE`（默认 `go-agent-naming-e2e`），与集成套件共用同一个
 namespace。run ID 默认使用当前时间戳，也可以通过 `--run-id` 指定。
 

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DIST_DIR="${SCRIPT_DIR}/dist"
 BUNDLE_NAME="go-agent-naming-integration"
 OUTPUT=""
@@ -16,17 +16,18 @@ STAGE_DIR=""
 
 usage() {
     cat <<'EOF'
-Usage: ./integration/build-materials.sh [options]
+Usage: ./integration/cloud/build-package.sh [options]
 
 Options:
   -o, --output PATH  Output zip path
       --target OS/ARCH
                     Binary target (default: linux/amd64)
-      --clean       Remove integration/dist and exit
+      --clean       Remove integration/cloud/dist and exit
   -h, --help        Show this help
 
-By default the archive is written to integration/dist as
-go-agent-naming-integration-<os>-<arch>-bin-<YYYYMMDD-HHMMSS>.zip.
+By default the archive is written to integration/cloud/dist as
+go-agent-naming-integration-<os>-<arch>-bin-<YYYYMMDD-HHMMSS>.zip, and its
+top-level extracted directory uses the same timestamped archive basename.
 EOF
 }
 
@@ -101,10 +102,11 @@ require_bin "${MAKE_BIN}"
 command -v "${GO_BIN}" >/dev/null 2>&1 || die "Go binary not found: ${GO_BIN}"
 [[ -f "${REPO_ROOT}/go.mod" ]] || die "missing go.mod"
 [[ -f "${REPO_ROOT}/integration/Makefile" ]] || die "missing integration/Makefile"
-[[ -f "${REPO_ROOT}/integration/verify_all.sh" ]] || die "missing integration/verify_all.sh"
-[[ -f "${REPO_ROOT}/integration/verify_auto_discovery.sh" ]] || die "missing integration/verify_auto_discovery.sh"
-[[ -f "${REPO_ROOT}/integration/run_retained.sh" ]] || die "missing integration/run_retained.sh"
-[[ -f "${REPO_ROOT}/integration/cleanup.sh" ]] || die "missing integration/cleanup.sh"
+[[ -f "${REPO_ROOT}/integration/cloud/run-e2e.sh" ]] || die "missing integration/cloud/run-e2e.sh"
+[[ -f "${REPO_ROOT}/integration/cloud/verify-auto-discovery.sh" ]] || die "missing integration/cloud/verify-auto-discovery.sh"
+[[ -f "${REPO_ROOT}/integration/cloud/run-retained.sh" ]] || die "missing integration/cloud/run-retained.sh"
+[[ -f "${REPO_ROOT}/integration/cloud/cleanup.sh" ]] || die "missing integration/cloud/cleanup.sh"
+[[ -f "${REPO_ROOT}/integration/cloud/fixtures.sh" ]] || die "missing integration/cloud/fixtures.sh"
 
 output_dir="$(dirname "${OUTPUT}")"
 mkdir -p "${output_dir}"
@@ -112,9 +114,10 @@ output_dir="$(cd "${output_dir}" && pwd)"
 OUTPUT="${output_dir}/$(basename "${OUTPUT}")"
 [[ "${OUTPUT}" == *.zip ]] || die "output path must end with .zip"
 rm -f "${OUTPUT}"
+bundle_name="$(basename "${OUTPUT}" .zip)"
 
 STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/go-agent-naming-integration.XXXXXX")"
-bundle_dir="${STAGE_DIR}/${BUNDLE_NAME}"
+bundle_dir="${STAGE_DIR}/${bundle_name}"
 mkdir -p "${bundle_dir}"
 
 while IFS= read -r -d '' file; do
@@ -128,9 +131,9 @@ done < <(
         ! -path "${REPO_ROOT}/.idea/*" \
         ! -path "${REPO_ROOT}/.tcodex/*" \
         ! -path "${REPO_ROOT}/specs/*" \
-        ! -path "${REPO_ROOT}/integration/dist/*" \
+        ! -path "${REPO_ROOT}/integration/cloud/dist/*" \
         ! -path "${REPO_ROOT}/integration/bin/*" \
-        ! -path "${REPO_ROOT}/integration/.retained/*" \
+        ! -path "${REPO_ROOT}/integration/cloud/.retained/*" \
         ! -path '*/.build/*' \
         ! -path '*/.logs/*' \
         ! -path '*/.cloud-runs/*' \
@@ -177,6 +180,7 @@ fi
 
 {
     printf 'format=1\n'
+    printf 'package=%s\n' "${bundle_name}"
     printf 'built_at=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')"
     printf 'git_branch=%s\n' "${git_branch}"
     printf 'git_commit=%s\n' "${git_commit}"
@@ -184,10 +188,12 @@ fi
     printf 'execution=binary\n'
     printf 'target=%s\n' "${TARGET}"
     printf 'binary_dir=%s\n' "${binary_rel}"
-    printf 'entrypoint=integration/verify_all.sh\n'
+    printf 'entrypoint=integration/cloud/run-e2e.sh\n'
+    printf 'cleanup_entrypoint=integration/cloud/cleanup.sh\n'
+    printf 'fixtures_entrypoint=integration/cloud/fixtures.sh\n'
     printf 'monitoring_mode_default=push\n'
     printf 'monitoring_scenario_default=success\n'
-    printf 'auto_discovery_entrypoint=integration/verify_auto_discovery.sh\n'
+    printf 'auto_discovery_entrypoint=integration/cloud/verify-auto-discovery.sh\n'
     printf 'auto_discovery_binary=%s/a2a-auto-discovery.test\n' "${binary_rel}"
     printf 'auto_discovery_tags=integration,polaris_agent_discovery\n'
 } > "${bundle_dir}/PACKAGE-INFO.txt"
@@ -195,14 +201,19 @@ fi
 required_files=(
     "go.mod"
     "go.sum"
-    "integration/verify_all.sh"
-    "integration/verify_auto_discovery.sh"
-    "integration/run_retained.sh"
-    "integration/cleanup.sh"
-    "integration/pack-logs.sh"
+    "integration/cloud/run-e2e.sh"
+    "integration/cloud/verify-auto-discovery.sh"
+    "integration/cloud/run-retained.sh"
+    "integration/cloud/cleanup.sh"
+    "integration/cloud/pack-logs.sh"
+    "integration/cloud/fixtures.sh"
+    "integration/cloud/lib.sh"
     "integration/Makefile"
     "integration/README.md"
     "integration/README.zh_CN.md"
+    "integration/cloud/README.md"
+    "integration/cloud/README.zh_CN.md"
+    "integration/cloud/test.md"
     "examples/a2a-agentcard/provider/main.go"
     "${binary_rel}/a2a.test"
     "${binary_rel}/a2a-auto-discovery.test"
@@ -227,7 +238,7 @@ done
 
 (
     cd "${STAGE_DIR}"
-    COPYFILE_DISABLE=1 "${ZIP}" -rq -9 "${OUTPUT}" "${BUNDLE_NAME}"
+    COPYFILE_DISABLE=1 "${ZIP}" -rq -9 "${OUTPUT}" "${bundle_name}"
 )
 "${UNZIP}" -tq "${OUTPUT}" >/dev/null || die "zip verification failed"
 
@@ -240,4 +251,4 @@ printf '[package] size: %s, files: %s\n' "${size}" "${file_count}"
 if [[ -n "${checksum}" ]]; then
     printf '[package] sha256: %s\n' "${checksum}"
 fi
-printf '[package] unpack on the cloud machine, run integration/verify_all.sh (monitoring defaults to push), then use integration/pack-logs.sh\n'
+printf '[package] unpack on the cloud machine, cd %s, run integration/cloud/run-e2e.sh (monitoring defaults to push), then use integration/cloud/pack-logs.sh\n' "${bundle_name}"

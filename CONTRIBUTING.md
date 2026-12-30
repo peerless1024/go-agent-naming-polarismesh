@@ -24,7 +24,7 @@ Contributions are welcome through GitHub issues and pull requests.
   could not be run.
 - When changing A2A, MCP, Skill, AgentCard registration, discovery, call
   monitoring, or cleanup, also run the relevant real-service suite from
-  `integration/`. Use `integration/verify_all.sh` with a reachable
+  `integration/`. Use `integration/cloud/run-e2e.sh` with a reachable
   `POLARIS_SERVER`, and document the run ID, result, and cleanup outcome.
 - Keep `examples/` focused on user-facing runnable flows. Put comprehensive
   failure-path and lifecycle verification in `integration/`; keep English and

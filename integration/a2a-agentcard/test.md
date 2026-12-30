@@ -16,6 +16,7 @@ not invoke `go build` or `examples/a2a-agentcard/verify.sh`. The
 | `TestAgentCardMultiProtocolProvider/schema-10` | 1 provider | `gan-e2e-<run-id>-agentcard-10` |
 | `TestAgentCardMultiProtocolProvider/schema-03` | 1 provider | `gan-e2e-<run-id>-agentcard-03` |
 | `TestAgentCardMultiProtocolProvider/no-serve` | 1 provider, no business listener | `gan-e2e-<run-id>-agentcard-noserve` |
+| `TestAgentCardMountedSkill` | No separate child process; in-process A2A server | `gan-e2e-<run-id>-agentcard-skill` with the shared Skill |
 
 Agent A and Agent B v1 use registration port `1`; Agent B v2 uses registration
 port `2`. AgentCard multi-protocol instances use registration port `1`. Business
@@ -23,9 +24,9 @@ A2A ports are randomly allocated.
 
 ## Process Directories
 
-`verify_all.sh` gives each `a2a-agentcard.test` case its own directory and
+`run-e2e.sh` gives each `a2a-agentcard.test` case its own directory and
 starts one process for each top-level test and each independent AgentCard
-subtest. `run_retained.sh` gives each retained process its own directory. The
+subtest. `run-retained.sh` gives each retained process its own directory. The
 process stdout/stderr is stored below `log/` together with its Polaris SDK
 logs, and its persisted LocalCache data is stored below `polaris/`.
 
@@ -33,7 +34,7 @@ Every Provider or Client subprocess gets a unique directory below the case's
 `processes/` directory. Each subprocess directory contains its own `log/` and
 `polaris/` directories, so provider and client SDK logs and cache files cannot
 overwrite one another. These directories remain under the run directory and
-are collected by `integration/pack-logs.sh`.
+are collected by `integration/cloud/pack-logs.sh`.
 
 ## Integration Call Relationships
 
@@ -144,11 +145,25 @@ Expected: no business listener is started, the card bytes in
 `ai-agent-card` exactly match the file, and only the configured registration
 port and instance fields are applied.
 
+### [case 2.4 mounted Skill advertised in AgentCard]
+
+Operation: reuse the cloud-prepared or external shared Skill, mount it on
+`gan-e2e-<run-id>-agentcard-skill` via `AgentAPI.MountSkills`, and prepare the
+Runtime with `SkillModeMounted`.
+
+Expected: the Runtime Repository contains the Skill; the updated AgentCard
+contains its Skill ID; discovery reads back `ai-agent-card` with the Skill; and
+A2A `/skill-list` and `/skill <name>` return the name and published body. The
+test never creates or deletes a Skill; ownership lives in cloud `fixtures.json`
+and is checked before cleanup.
+
 ## Run
 
 ```bash
 make -C integration build
 POLARIS_SERVER=your-polaris-host \
+  POLARIS_SKILL_NAME=<shared-skill-name> \
+  POLARIS_SKILL_VERSION=<active-version> \
   "integration/bin/$(go env GOOS)-$(go env GOARCH)/a2a-agentcard.test" \
   -test.count=1 -test.v -test.timeout=10m
 ```
@@ -156,7 +171,9 @@ POLARIS_SERVER=your-polaris-host \
 ## Cleanup
 
 Integration tests follow the surrounding test binary process. They deregister
-instances and delete their run-scoped services through `t.Cleanup`.
+instances and delete their run-scoped services through `t.Cleanup`; the shared
+Skill is cleaned by the cloud entrypoint. With `--retain`, processes, services,
+and the shared Skill remain until `cleanup.sh --delete-services`.
 
 The manual example flow is independent: `verify.sh` does not stop its detached
 processes. `examples/a2a-agentcard/cleanup.sh --force` stops the tracked Agent A

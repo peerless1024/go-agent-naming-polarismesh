@@ -10,10 +10,11 @@
 package harness
 
 import (
+	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/polarismesh/polaris-go/api"
 	polarisconfig "github.com/polarismesh/polaris-go/pkg/config"
@@ -21,42 +22,65 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateSkillOwnership(t *testing.T) {
-	cfg := &Config{Namespace: "go-agent-naming-e2e", RunID: "retained-run"}
-	owned := &consoleResponse{Resource: &skillResource{
-		Name:        "skill",
-		Namespace:   cfg.Namespace,
-		VersionInfo: &skillVersionInfo{ActiveVersion: "1.0.0"},
-		Ext: map[string]string{
-			ownerKey: owner,
-			runIDKey: cfg.RunID,
-		},
-	}}
-	require.NoError(t, cfg.validateSkillOwnership(owned, "skill"))
-	require.True(t, skillVersionActive(owned, "1.0.0"))
-	require.False(t, skillVersionActive(owned, "2.0.0"))
+func TestSharedSkillProbeText(t *testing.T) {
+	content := `---
+name: shared
+description: shared fixture
+---
 
-	owned.Resource.Ext[runIDKey] = "other-run"
-	require.ErrorContains(t, cfg.validateSkillOwnership(owned, "skill"), "not owned")
+# Shared Integration Skill
 
-	owned.Resource.Ext[runIDKey] = cfg.RunID
-	owned.Resource.Name = "other-skill"
-	require.ErrorContains(t, cfg.validateSkillOwnership(owned, "skill"), "identity")
+When asked for the integration mark, answer exactly:
 
-	require.ErrorContains(t, cfg.validateSkillOwnership(&consoleResponse{}, "skill"), "missing")
+POLARIS_SKILL_MARKER=marker-run-1
+`
+	require.Equal(t,
+		"POLARIS_SKILL_MARKER=marker-run-1",
+		SharedSkill{Name: "shared", Content: content, Marker: "marker-run-1"}.ProbeText(),
+	)
+	require.Equal(t,
+		"POLARIS_SKILL_MARKER=marker-run-1",
+		SharedSkill{Name: "shared", Content: content}.ProbeText(),
+	)
+
+	general := `---
+name: shared
+description: external fixture
+---
+
+# External Skill
+
+Use the shared reference document when answering.
+`
+	require.Equal(t,
+		"Use the shared reference document when answering.",
+		SharedSkill{Name: "shared", Content: general}.ProbeText(),
+	)
+	require.Equal(t, "shared", SharedSkill{Name: "shared"}.ProbeText())
 }
 
-func TestSkillPublishNotBeforeCrossesSecondBoundary(t *testing.T) {
-	tests := []time.Time{
-		time.Date(2026, 11, 20, 16, 37, 27, 0, time.UTC),
-		time.Date(2026, 11, 20, 16, 37, 27, 999*int(time.Millisecond), time.UTC),
-	}
-	for _, now := range tests {
-		notBefore := skillPublishNotBefore(now)
-		require.True(t, notBefore.After(now))
-		require.Equal(t, time.Second, notBefore.Truncate(time.Second).Sub(now.Truncate(time.Second)))
-		require.Equal(t, 200*time.Millisecond, notBefore.Sub(notBefore.Truncate(time.Second)))
-	}
+func TestConnectSharedSkillRequiresEnvironment(t *testing.T) {
+	t.Setenv("POLARIS_SKILL_NAME", "")
+	t.Setenv("POLARIS_SKILL_VERSION", "")
+	sdk, skill, err := (&Config{}).ConnectSharedSkill()
+	require.Nil(t, sdk)
+	require.Equal(t, SharedSkill{}, skill)
+	require.ErrorContains(t, err, "POLARIS_SKILL_NAME")
+	require.ErrorContains(t, err, "POLARIS_SKILL_VERSION")
+}
+
+func TestSkillContentFromPackage(t *testing.T) {
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	entry, err := writer.Create("package/SKILL.md")
+	require.NoError(t, err)
+	_, err = entry.Write([]byte("---\nname: shared\n---\n\n# Body\n"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	content, err := skillContentFromPackage(archive.Bytes())
+	require.NoError(t, err)
+	require.Contains(t, content, "# Body")
 }
 
 func TestCaseRuntimeUsesConfiguredRoot(t *testing.T) {

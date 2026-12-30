@@ -599,25 +599,28 @@ unique per-run resources.
 
 ```bash
 export POLARIS_SERVER=your-polaris-host
-bash integration/verify_all.sh
+bash integration/cloud/run-e2e.sh
 ```
 
-`verify_all.sh` runs the suites and then real monitoring verification: Push
+`run-e2e.sh` runs the suites and then real monitoring verification: Push
 against `http://$POLARIS_SERVER:9091` by default, with
 `--monitoring-mode=pull` for Pull content checks or `--monitoring-mode=none` to
 skip monitoring. Use `--pushgateway-address` when the gateway is elsewhere.
 
-Each test creates uniquely named services and Skills, then deregisters and
-deletes only its own resources in `t.Cleanup`. The shared namespace is
-retained. See the [integration guide](integration/README.md) for suite details
-and environment variables.
+Each test creates uniquely named services and cleans up only its own services
+in `t.Cleanup`; all Skill cases reuse one shared Skill fixture prepared by
+`integration/cloud/fixtures.sh` instead of publishing a Skill per case. The
+shared namespace is retained. See the [integration guide](integration/README.md)
+for suite details and environment variables, and
+[`integration/cloud/`](integration/cloud/README.md) for cloud deployment.
 
-For a killed run, [`integration/cleanup.sh`](integration/cleanup.sh) removes
+For a killed run, [`integration/cloud/cleanup.sh`](integration/cloud/cleanup.sh) removes
 resources by run ID.
 
 The same integration tree can be packaged for a cloud test workflow with
-`integration/build-materials.sh`; upload, execution, and cleanup remain owned
-by the cloud environment. `make -C integration package TARGET=linux/amd64`
+`integration/cloud/build-package.sh`; all cloud scripts, fixtures, packaging and
+cleanup materials live under `integration/cloud/`. Upload, execution, and cleanup
+remain owned by the cloud environment. `make -C integration package TARGET=linux/amd64`
 builds every test and example binary before creating the package, so the cloud
 machine does not need Go. Tokens are never copied into the package.
 

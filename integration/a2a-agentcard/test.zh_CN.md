@@ -15,6 +15,7 @@
 | `TestAgentCardMultiProtocolProvider/schema-10` | 1 个 Provider | `gan-e2e-<run-id>-agentcard-10` |
 | `TestAgentCardMultiProtocolProvider/schema-03` | 1 个 Provider | `gan-e2e-<run-id>-agentcard-03` |
 | `TestAgentCardMultiProtocolProvider/no-serve` | 1 个 Provider，不启动业务 listener | `gan-e2e-<run-id>-agentcard-noserve` |
+| `TestAgentCardMountedSkill` | 无独立子进程，进程内 A2A Server | `gan-e2e-<run-id>-agentcard-skill`，复用共享 Skill |
 
 Agent A 和 Agent B v1 使用 registration port `1`，Agent B v2 使用
 registration port `2`；AgentCard 多协议场景使用 registration port `1`。A2A
@@ -22,15 +23,15 @@ registration port `2`；AgentCard 多协议场景使用 registration port `1`。
 
 ## 进程目录
 
-`verify_all.sh` 为每个 `a2a-agentcard.test` case 分配独立目录，并为每个顶层
-测试和每个相互独立的 AgentCard 子测试启动单独进程。`run_retained.sh` 为每个
+`run-e2e.sh` 为每个 `a2a-agentcard.test` case 分配独立目录，并为每个顶层
+测试和每个相互独立的 AgentCard 子测试启动单独进程。`run-retained.sh` 为每个
 retained 进程分配独立目录。该进程的 stdout/stderr 和 Polaris SDK 日志保存在
 `log/`，已持久化的 LocalCache 数据保存在 `polaris/`。
 
 每个 Provider 或 Client 子进程都在该 case 的 `processes/` 下使用独立目录。
 每个子进程目录都包含自己的 `log/` 和 `polaris/`，因此 Provider 与 Client 的
 SDK 日志和缓存文件不会相互覆盖。这些目录保留在 run 目录下，并由
-`integration/pack-logs.sh` 收集。
+`integration/cloud/pack-logs.sh` 收集。
 
 ## Integration 调用关系
 
@@ -133,11 +134,24 @@ card endpoint 返回相同 JSON；三个调用返回统一的 Message 和
 预期：不启动业务 listener；`ai-agent-card` 与文件字节完全一致，只应用配置的
 registration port 和实例字段。
 
+### [用例 2.4 挂载 Skill 写入 AgentCard]
+
+操作：复用云端准备或外部提供的共享 Skill，用
+`AgentAPI.MountSkills` 将该共享 Skill 挂载到
+`gan-e2e-<run-id>-agentcard-skill`，再以 `SkillModeMounted` 准备 Runtime。
+
+预期：Runtime Repository 加载该 Skill；更新后的 AgentCard 包含该 Skill ID；
+发现实例后回读 `ai-agent-card` 确认 Skill 存在，并通过 A2A `/skill-list`
+与 `/skill <name>` 返回名称和发布正文。用例不创建或删除 Skill；归属状态由
+云端 `fixtures.json` 记录并在清理前校验。
+
 ## 运行
 
 ```bash
 make -C integration build
 POLARIS_SERVER=your-polaris-host \
+  POLARIS_SKILL_NAME=<shared-skill-name> \
+  POLARIS_SKILL_VERSION=<active-version> \
   "integration/bin/$(go env GOOS)-$(go env GOARCH)/a2a-agentcard.test" \
   -test.count=1 -test.v -test.timeout=10m
 ```
@@ -145,7 +159,8 @@ POLARIS_SERVER=your-polaris-host \
 ## 清理
 
 Integration 测试跟随测试二进制进程生命周期，在 `t.Cleanup` 中反注册实例并删除
-本轮的 run-scoped 服务。
+本轮的 run-scoped 服务；共享 Skill 由云端入口清理。`--retain` 时进程、服务和
+共享 Skill 保留到 `cleanup.sh --delete-services`。
 
 手工示例流程独立运行：`verify.sh` 不停止已分离的进程；
 `examples/a2a-agentcard/cleanup.sh --force` 停止被跟踪的 Agent A/B 进程并删除

@@ -157,6 +157,7 @@ field before deleting the Skill.
 | `-port` | `agent` / `dynamic-agent` | `18193` / `18194` |
 
 See the [Skill integration suite](../../integration/skill/e2e_test.go) for the
-automated publish, install, `skill_load`, and model-injection assertions;
-`TestMountedSkillRefreshAfterRegistration` covers the real-Polaris dynamic
-mount flow corresponding to `dynamic-agent`.
+automated publish, pre-mount, console-agent, `skill_load`, and model-injection
+assertions; `TestDynamicSkillMountAfterRegistration` in
+[`integration/a2a/dynamic_skill_e2e_test.go`](../../integration/a2a/dynamic_skill_e2e_test.go)
+covers the real-Polaris dynamic mount flow corresponding to `dynamic-agent`.

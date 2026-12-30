@@ -161,5 +161,5 @@ Skill；删除 Skill 前会校验 `examples.owner` 字段。
 
 发布、安装、`skill_load` 和模型请求注入的自动验证见
 [Skill 集成测试](../../integration/skill/e2e_test.go)；其中
-`TestMountedSkillRefreshAfterRegistration` 覆盖了与 `dynamic-agent` 对应的
-真实 Polaris 动态挂载链路。
+[`TestDynamicSkillMountAfterRegistration`](../../integration/a2a/dynamic_skill_e2e_test.go)
+覆盖了与 `dynamic-agent` 对应的真实 Polaris 动态挂载链路。

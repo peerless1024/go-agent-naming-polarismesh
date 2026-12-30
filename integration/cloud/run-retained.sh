@@ -2,7 +2,9 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+source "${SCRIPT_DIR}/lib.sh"
 SERVER="${POLARIS_SERVER:-}"
 RUN_ID="${POLARIS_E2E_RUN_ID:-}"
 NAMESPACE="${POLARIS_E2E_NAMESPACE:-go-agent-naming-e2e}"
@@ -13,24 +15,28 @@ BIN_DIR="${POLARIS_E2E_BIN_DIR:-}"
 usage() {
     cat <<'EOF'
 Usage:
-  POLARIS_SERVER=host bash integration/run_retained.sh [options]
+  POLARIS_SERVER=host bash integration/cloud/run-retained.sh [options]
 
 Options:
   --server=host          Polaris host (or POLARIS_SERVER)
-  --run-id=id            Shared run ID for all retained services
+  --run-id=id            Optional shared run ID; generated automatically when omitted
   --namespace=name       Polaris namespace (default go-agent-naming-e2e)
   --suite=list           Comma-separated suites to start:
-                         a2a,a2a-auto-discovery,mcp,skill,skill-mounted,a2a-agentcard,
+                         a2a,a2a-dynamic-skill,a2a-auto-discovery,mcp,mcp-lifecycle,
+                         skill,skill-mounted,skill-console,a2a-agentcard,agentcard-skill,
                          a2a-v0,agentcard-10,agentcard-03,agentcard-noserve
-                         (skill selects both skill and skill-mounted)
+                         (a2a selects a2a-dynamic-skill; mcp selects mcp and
+                         mcp-lifecycle; skill selects skill, skill-mounted and
+                         skill-console)
   --start-timeout=secs   Wait for each suite to print its KEEP marker
   --bin-dir=DIR          Use prebuilt integration binaries
+  --retain               Retain every selected process (same as default)
   -h, --help             Show this help
 
 Each test runs in a detached nohup process. After assertions pass, the test
 blocks (POLARIS_E2E_KEEP=1), keeping in-process servers, child providers,
-service instances, and Skills alive. This script never cleans up.
-Use integration/cleanup.sh --run-id=<id> --delete-service --force later.
+service instances, and the shared Skill fixture alive. This script never cleans up.
+Use integration/cloud/cleanup.sh --run-id=<id> --delete-services --force later.
 EOF
 }
 
@@ -42,6 +48,7 @@ for arg in "$@"; do
         --suite=*) SUITE_FILTER="${arg#*=}" ;;
         --start-timeout=*) START_TIMEOUT="${arg#*=}" ;;
         --bin-dir=*) BIN_DIR="${arg#*=}" ;;
+        --retain) ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: ${arg}" >&2; usage >&2; exit 2 ;;
     esac
@@ -88,12 +95,31 @@ if ! [[ "${START_TIMEOUT}" =~ ^[0-9]+$ ]] || ((START_TIMEOUT < 10)); then
     exit 2
 fi
 
-RET_DIR="${ROOT_DIR}/integration/.retained/${RUN_ID}"
+RETAINED_ROOT="${POLARIS_E2E_RETAINED_DIR:-${CLOUD_DIR}/.retained}"
+RET_DIR="${RETAINED_ROOT}/${RUN_ID}"
 ENV_FILE="${RET_DIR}/env"
 MANIFEST="${RET_DIR}/manifest.tsv"
+FIXTURES_STATE="${RET_DIR}/fixtures.json"
+FIXTURES_ENV="${RET_DIR}/fixtures.env"
 mkdir -p "${RET_DIR}"
 chmod 700 "${RET_DIR}"
 umask 077
+
+needs_shared_fixture() {
+    if [[ -z "${SUITE_FILTER}" ]]; then
+        return 0
+    fi
+    local wrapped=",${SUITE_FILTER},"
+    case "${wrapped}" in
+        *",skill,"*|*",skill-mounted,"*|*",skill-console,"*)
+            return 0
+            ;;
+        *",a2a,"*|*",a2a-dynamic-skill,"*|*",a2a-agentcard,"*|*",agentcard-skill,"*)
+            return 0
+            ;;
+    esac
+    return 1
+}
 
 write_env() {
     printf 'export %s=%q\n' "$1" "$2" >> "${ENV_FILE}"
@@ -115,6 +141,26 @@ write_env POLARIS_E2E_KEEP "1"
 write_env POLARIS_E2E_BIN_DIR "${BIN_DIR}"
 write_env POLARIS_E2E_AGENTCARD_PROVIDER_BIN "${BIN_DIR}/agentcard-provider"
 write_env POLARIS_E2E_AGENTCARD_CLIENT_BIN "${BIN_DIR}/agentcard-client"
+if needs_shared_fixture; then
+    "${CLOUD_DIR}/fixtures.sh" prepare \
+        --server "${SERVER}" \
+        --namespace "${NAMESPACE}" \
+        --state "${FIXTURES_STATE}" \
+        --env-file "${FIXTURES_ENV}" \
+        --run-id "${RUN_ID}" \
+        --console-port "${POLARIS_HTTP_PORT:-8090}" \
+        --skill-port "${POLARIS_SKILL_GRPC_PORT:-8094}" \
+        --timeout "${POLARIS_E2E_FIXTURE_TIMEOUT:-60}"
+    while IFS='=' read -r key value; do
+        case "${key}" in
+            POLARIS_SKILL_NAME|POLARIS_SKILL_VERSION|POLARIS_SKILL_MARKER)
+                if [[ -n "${value}" ]]; then
+                    write_env "${key}" "${value}"
+                fi
+                ;;
+        esac
+    done < "${FIXTURES_ENV}"
+fi
 chmod 600 "${ENV_FILE}"
 
 if [[ ! -f "${MANIFEST}" ]]; then
@@ -123,14 +169,18 @@ fi
 
 should_start() {
     local suite="$1"
+    local wrapped=",${SUITE_FILTER},"
     if [[ -z "${SUITE_FILTER}" ]]; then
         return 0
     fi
-    case ",${SUITE_FILTER}," in
-        *",${suite},"*) return 0 ;;
-        *",skill,"*)
-            [[ "${suite}" == "skill" || "${suite}" == "skill-mounted" ]] && return 0
-            ;;
+    if [[ "${wrapped}" == *",${suite},"* ]]; then
+        return 0
+    fi
+    case "${suite}" in
+        a2a-dynamic-skill) [[ "${wrapped}" == *",a2a,"* ]] ;;
+        mcp|mcp-lifecycle) [[ "${wrapped}" == *",mcp,"* ]] ;;
+        skill|skill-mounted|skill-console) [[ "${wrapped}" == *",skill,"* ]] ;;
+        agentcard-skill) [[ "${wrapped}" == *",a2a-agentcard,"* ]] ;;
         *) return 1 ;;
     esac
 }
@@ -203,6 +253,7 @@ start_process() {
             return 1
         fi
     else
+        label="nohup.${RUN_ID}.${name}"
         rm -f "${ready}"
         nohup bash -lc "${command}" </dev/null >/dev/null 2>&1 &
         pid=$!
@@ -259,8 +310,12 @@ declare -a STARTED=()
 
 suite_package() {
     case "$1" in
+        a2a-dynamic-skill) printf 'a2a' ;;
         a2a-auto-discovery) printf 'a2a-auto-discovery' ;;
+        mcp-lifecycle) printf 'mcp' ;;
+        skill-console) printf 'skill' ;;
         skill-mounted) printf 'skill' ;;
+        agentcard-skill) printf 'a2a-agentcard' ;;
         agentcard-10|agentcard-03|agentcard-noserve) printf 'a2a-agentcard' ;;
         *) printf '%s' "$1" ;;
     esac
@@ -295,13 +350,17 @@ start() {
 }
 
 start a2a -run '^TestA2ARegistrationDiscoveryStreamingAndCancellation$'
+start a2a-dynamic-skill -run '^TestDynamicSkillMountAfterRegistration$'
 start a2a-auto-discovery \
     -run '^TestA2AAutoDiscoverySearchInvalidationAndInvocation$'
 start mcp -run '^TestMCPMetadataContractDiscoveryAndPool$'
+start mcp-lifecycle -run '^TestMCPContractLifecycle$'
 start skill -run '^TestPublishedSkillInstallAndModelInjection$'
-start skill-mounted -run '^TestMountedSkillRefreshAfterRegistration$'
+start skill-mounted -run '^TestMountedSkillLoadedBeforeRegistration$'
+start skill-console -run '^TestConsoleAgentSkillRepeatedCalls$'
 start a2a-agentcard \
     -run '^TestA2AAgentCardExampleAcrossProcesses$'
+start agentcard-skill -run '^TestAgentCardMountedSkill$'
 start a2a-v0 \
     -run '^TestA2AV02RegistrationDiscoveryCallAndPullMonitoring$'
 start agentcard-10 \
@@ -335,9 +394,9 @@ while IFS=$'\t' read -r label pid log test start command_line; do
 done < "${MANIFEST}"
 echo
 echo "Stop retained processes:"
-echo "  ./integration/cleanup.sh --run-id=${RUN_ID} --stop-processes"
+echo "  ./integration/cloud/cleanup.sh --run-id=${RUN_ID} --stop-processes"
 echo "Cleanup abandoned remote resources when authorized:"
-echo "  ./integration/cleanup.sh --run-id=${RUN_ID} --delete-service --force --polaris-server=${SERVER} --polaris-http-port=${POLARIS_HTTP_PORT:-8090} --namespace=${NAMESPACE}"
+echo "  ./integration/cloud/cleanup.sh --run-id=${RUN_ID} --delete-services --force --polaris-server=${SERVER} --polaris-http-port=${POLARIS_HTTP_PORT:-8090} --namespace=${NAMESPACE}"
 
 if ((failures > 0)); then
     echo "${failures} retained suite(s) failed before the KEEP marker" >&2

@@ -1,189 +1,97 @@
 English | [Chinese](test.zh_CN.md)
 
-# Published Skill Install and Mounted Skill Dynamic Refresh
+# Shared Skill Fixture, Publish, Mount, and Dynamic Refresh Verification
 
-## Test Function
+[e2e_test.go](e2e_test.go) contains three real-mode cases:
 
-`TestPublishedSkillInstallAndModelInjection` and
-`TestMountedSkillRefreshAfterRegistration` in
-[e2e_test.go](e2e_test.go).
+| Scenario | Test function | Agent service | Skill |
+| --- | --- | --- | --- |
+| `skill/published` | `TestPublishedSkillInstallAndModelInjection` | `gan-e2e-<run-id>-skill-published-agent` | Uses the cloud shared Skill |
+| `skill/mounted` | `TestMountedSkillLoadedBeforeRegistration` | `gan-e2e-<run-id>-skill-mounted-agent` | Uses the cloud shared Skill |
+| `skill/console_agent` | `TestConsoleAgentSkillRepeatedCalls` | `gan-e2e-<run-id>-skill-console-agent` | Uses the cloud shared Skill |
 
-## Processes
+Two further real Skill scenarios live in other suites:
 
-| Process | Count | Purpose |
+| Scenario | Test function | Location |
 | --- | --- | --- |
-| Prebuilt test binary | 1 | Publishes the Skill, installs it through SkillAPI, starts the in-process A2A server, discovers the Agent, and runs the scripted model |
-| A2A server | In-process | Serves the real A2A handler on a loopback listener |
-| Polaris | External | Provides discovery, Console, and Skill Registry APIs through `POLARIS_SERVER` |
-| LLM | Not used | A scripted `model.Model` drives the real `llmagent` Skill path |
+| `a2a/dynamic_skill` | `TestDynamicSkillMountAfterRegistration` | [`../a2a/dynamic_skill_e2e_test.go`](../a2a/dynamic_skill_e2e_test.go) |
+| `a2a/agentcard` | `TestAgentCardMountedSkill` | [`../a2a-agentcard/e2e_test.go`](../a2a-agentcard/e2e_test.go) |
 
-This case does not start a separate Provider, Client, or model process. The
-real Skill data plane, `llmagent`, `skill_load`, and A2A wire path run inside
-the test process.
+## Shared Skill Reuse
 
-## Services and Resources
+Go Skill cases no longer create and publish a new Skill per case. The cloud
+entrypoint calls `integration/cloud/fixtures.sh prepare` once to prepare one
+shared Skill:
 
-| Resource | Value |
-| --- | --- |
-| Namespace | `go-agent-naming-e2e` by default |
-| Agent service | `gan-e2e-<run-id>-skill-agent` |
-| Service type | `AI_AGENT` |
-| Agent instance | 1 healthy instance |
-| Instance host | `127.0.0.1` |
-| Registration port | `1` |
-| Instance version | `v1.0.0` |
-| Instance protocol | Empty |
-| Skill | `gan-e2e-<run-id>-skill@1.0.0` |
-| Skill files | `SKILL.md` and `references/data.md` |
-| Skill marker | `marker-<run-id>` embedded in the published body |
+- With no `POLARIS_SKILL_NAME`, it creates and publishes
+  `gan-e2e-<run-id>-shared-skill@1.0.0` with
+  `POLARIS_SKILL_MARKER=marker-<run-id>` in its body.
+- If `POLARIS_SKILL_NAME` (and optionally `POLARIS_SKILL_VERSION`) is set, the
+  existing external Skill is validated and reused, never created or deleted.
+- `fixtures.sh` writes `POLARIS_SKILL_NAME`, `POLARIS_SKILL_VERSION`, and
+  `POLARIS_SKILL_MARKER` to `fixtures.env`; `run-e2e.sh` and
+  `run-retained.sh` export them to every test process.
+- Each case calls `Config.ConnectSharedSkill` to obtain a verified SDK and the
+  shared Skill resource, then only runs `GetSkill`, `DownloadSkill`, load, or
+  mount operations. It never creates, publishes, or deletes a Skill.
 
-## Call Relationship
+## Five Real Skill Scenarios
 
-```text
-test process
-   │
-   ├─► Console Skill API ─► create + publish Skill
-   │
-   ├─► SkillAPI ─► GetSkill / DownloadSkill ─► install into cache
-   │                                      │
-   │                                      ▼
-   │                              Skill repository
-   │                                      │
-   │                                      ▼
-   │                              llmagent.WithSkills
-   │
-   └─► Consumer Runtime ─► Polaris Discover ─► A2A Agent
-                                                  │
-                                                  ├─► model step 1: skill_load
-                                                  ├─► Skill body injected
-                                                  └─► model step 2: skill-loaded
-                                                         │
-   ◄──────────────────── A2A response ───────────────────┘
-```
+### skill/published
 
-The first scripted model call requests `skill_load`. The real `llmagent`
-processor then loads the installed Skill body and includes the marker in the
-next model request. The second call returns `skill-loaded`.
+Reuses the shared Skill, verifies data-plane readability, prepares the Runtime
+with `SkillModeNames`, injects the shared Skill body through the real
+`skill_load` path, and verifies the `skill-loaded` A2A reply.
 
-## Cases
+### skill/mounted
 
-### [case 1.1 publish and data-plane readiness]
+Mounts the shared Skill on an exclusive AI_AGENT service through Console
+`AgentAPI.MountSkills` before Runtime preparation, then verifies
+`SkillModeMounted` loads it and serves `/skill-list` and `/skill <name>`.
 
-Operation: create the Skill through the Console Skill API and publish version
-`1.0.0`.
+### skill/console_agent
 
-Expected: `GetSkill` and `DownloadSkill` both see the published Skill and its
-non-empty ZIP content.
+Uses the shared Skill with one Runtime, Repository, and Agent across two
+rounds of `/skill-list` and `/skill <name>`, verifying cache reuse and
+unchanged instance, registration port, and business port.
 
-### [case 1.2 install and repository assembly]
+### a2a/dynamic_skill
 
-Operation: prepare the provider Runtime with `SkillModeNames` and the explicit
-Skill reference.
+`TestDynamicSkillMountAfterRegistration` starts an AI_AGENT service with no
+mount, verifies `No skills`, then mounts the shared Skill through Console and
+verifies periodic refresh without runtime restart while instance identity and
+ports remain unchanged. The Go adapter has one trpc-agent-go Runtime, so this
+covers LangGraph/AgentScope-equivalent dynamic mount semantics.
 
-Expected: the Skill is installed from Polaris and
-`runtime.SkillRepository()` returns a non-nil repository.
+### a2a/agentcard
 
-### [case 1.3 Skill load and prompt injection]
+`TestAgentCardMountedSkill` mounts the shared Skill on the AI_AGENT service,
+adds it to the AgentCard, and verifies discovery reads the Skill ID and A2A
+`/skill-list` and `/skill <name>` return its body.
 
-Operation: invoke the Agent with the scripted model.
+## Lifecycle and Cleanup
 
-Expected: the model first calls `skill_load`; the next model request contains
-`POLARIS_SKILL_MARKER=marker-<run-id>`; the model is called at least twice.
-
-### [case 1.4 discovery and A2A response]
-
-Operation: resolve the Skill Agent through Polaris and invoke it through the
-JSONRPC A2A interface.
-
-Expected: the Agent returns `skill-loaded`, and the instance metadata contains
-the three AgentCard keys with an empty protocol.
-
-## Verification
-
-The test asserts:
-
-- Console publication and Skill data-plane readability.
-- Installed repository is non-nil.
-- `skill_load` is executed by the real framework.
-- The published Skill marker reaches the model request.
-- Model call count is at least two.
-- A2A discovery and final `skill-loaded` response.
-- Service and Skill cleanup ownership.
-
-## Cleanup
-
-The Agent Runtime is deregistered, the A2A server is shut down, the AI_AGENT
-service is deleted, and the published Skill is deleted in `t.Cleanup`. The
-shared namespace is retained.
-
-Polaris versions that use second-granularity Skill cache timestamps require
-`create` and `publish` to cross a second boundary. The harness deliberately
-waits for the next publication window so the published status cannot be
-missed by the server's `mtime > last` incremental cache query.
-
-If the Skill endpoint load-balances multiple replicas with different cache
-freshness, the harness opens a fresh SDK per verification attempt and keeps the
-first connection that can both read and download the Skill. The provider
-Runtime reuses that verified connection for installation.
-
-## Mounted Skill: Manual Mount and Dynamic Refresh After Registration
-
-`TestMountedSkillRefreshAfterRegistration` validates real Polaris service-level
-Skill mounting and dynamic loading without restarting the Agent. The Provider
-is a deterministic command Agent that answers `/skill-list` and `/skill <name>`
-from the dynamic Repository, without an external LLM:
-
-1. Publish Skill `gan-e2e-<run-id>-mounted-skill@1.0.0` with
-   `POLARIS_SKILL_MARKER=marker-<run-id>` in its body.
-2. Create an empty `AI_AGENT` service
-   `gan-e2e-<run-id>-mounted-skill-agent`.
-3. Configure the Provider Runtime with `SkillMode=mounted`,
-   `SkillListRefresh=200ms`, and a temporary `SkillCacheDir`, without
-   `SkillRefs` or `MountSkills`.
-4. After `runtime.Prepare` the Repository is initially empty. Start the
-   in-process A2A server, register a `v1.0.0` instance through
-   `harness.RegisterProvider`, and wait for one healthy instance. Record the
-   instance ID, registration port (`1`), and the business port from the
-   AgentCard interface URL.
-5. Send `/skill-list` through A2A and assert the reply is `No skills`; read the
-   Agent service back from Console and confirm no Skill is mounted.
-6. Mount the Skill through `AgentAPI.MountSkills` (Polaris Console management
-   API write) and verify the returned/re-read service `extended_metadata`
-   contains the Skill reference.
-7. Keep the Provider running without restarting the Runtime. The same A2A
-   client polls `/skill-list` until it returns
-   `gan-e2e-<run-id>-mounted-skill`, then sends
-   `/skill gan-e2e-<run-id>-mounted-skill` and asserts the reply starts with
-   `gan-e2e-<run-id>-mounted-skill\n\n` and contains the published body marker.
-8. Re-discover the service and assert the instance ID, registration host,
-   registration port, and AgentCard business port are unchanged; the Provider
-   keeps answering requests.
-
-Assertions:
-
-- Before mount the Agent service has no `extended_metadata` and the Runtime
-  Repository is empty.
-- Before mount `/skill-list` returns exactly `No skills`.
-- After `AgentAPI.MountSkills`, the returned and re-read service
-  `extended_metadata` contains the `namespace:name@version` reference for the
-  Skill.
-- Without restarting the Runtime, periodic refresh makes `/skill-list` return
-  the Skill name and `/skill <name>` return the Skill name and published body
-  containing `POLARIS_SKILL_MARKER=marker-<run-id>`.
-- The same instance serves before and after mount: instance ID, registration
-  host, registration port, and business port are all unchanged.
-- Cleanup deletes the AI_AGENT service and the published Skill; the shared
-  namespace is retained.
-
-`run_retained.sh --suite=skill` starts both the original case (process name
-`skill`) and this case (process name `skill-mounted`). Use
-`--suite=skill-mounted` to retain only this case.
+- Ownership for a managed shared Skill lives at
+  `integration/cloud/.logs/<run-id>/fixtures.json` and contains `owner`,
+  `run_id`, `fixture_id`, and `activeVersion`.
+- On normal exit `run-e2e.sh` calls `fixtures.sh cleanup` to delete a managed
+  shared Skill; an external `POLARIS_SKILL_NAME` is never deleted.
+- `run-e2e.sh --retain` and `run-retained.sh` keep the shared Skill fixture,
+  processes, services, and instances until
+  `integration/cloud/cleanup.sh --delete-services` verifies ownership and
+  removes them.
 
 ## Run
 
 ```bash
 make -C integration build
 POLARIS_SERVER=your-polaris-host \
+  POLARIS_SKILL_NAME=<shared-skill-name> \
+  POLARIS_SKILL_VERSION=<active-version> \
   "integration/bin/$(go env GOOS)-$(go env GOARCH)/skill.test" \
   -test.count=1 -test.v -test.timeout=10m
 ```
+
+For the complete cloud flow use
+[`../cloud/run-e2e.sh`](../cloud/run-e2e.sh), which prepares or reuses the
+shared Skill fixture automatically.

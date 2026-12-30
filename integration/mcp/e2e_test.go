@@ -404,6 +404,7 @@ func TestMCPContractLifecycle(t *testing.T) {
 	if otherVersion.ID == v1.ID || v1.ID != latest.ID || v1.ContentDigest != latest.ContentDigest {
 		t.Fatalf("reporting version %s changed version %s", v2.Config.ServerVersion, empty.Config.ServerVersion)
 	}
+	harness.KeepIfRequested(t)
 }
 
 type echoInput struct {

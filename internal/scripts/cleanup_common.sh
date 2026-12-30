@@ -20,6 +20,7 @@ cleanup_init() {
     CLEANUP_CONTRACT_PROTOCOL=""
     CLEANUP_CONTRACT_VERSION=""
     CLEANUP_SKILL_OWNER="${CLEANUP_SKILL_OWNER:-trpc-agent-naming-polarismesh-examples}"
+    CLEANUP_SKILL_EXPECT_RUN_ID=""
     CLEANUP_SERVICES=()
     CLEANUP_SERVICE_CONTRACTS=()
     CLEANUP_SKILLS=()
@@ -137,7 +138,7 @@ cleanup_state_ready() {
         return 0
     fi
     if [[ -z "${CLEANUP_SERVER}" ]]; then
-        echo "--delete-service requires --polaris-server or POLARIS_SERVER" >&2
+        echo "--delete-services requires --polaris-server or POLARIS_SERVER" >&2
         return 1
     fi
     if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
@@ -162,7 +163,7 @@ cleanup_run() {
     echo "cleanup feature=${CLEANUP_FEATURE} namespace=${CLEANUP_NAMESPACE} services=${service_count} skills=${skill_count} delete-service=${CLEANUP_DELETE} dry-run=${CLEANUP_DRY_RUN}"
 
     if [[ "${CLEANUP_DELETE}" != "true" ]]; then
-        echo "no remote resources requested; add --delete-service to remove services or Skills"
+        echo "no remote resources requested; add --delete-services to remove services or Skills"
         return 0
     fi
     if [[ "${CLEANUP_DRY_RUN}" != "true" && "${CLEANUP_FORCE}" != "true" ]]; then
@@ -392,6 +393,9 @@ cleanup_delete_contracts() {
 
 cleanup_delete_skill() {
     local skill="$1"
+    local expected_run_id="${2:-${CLEANUP_SKILL_EXPECT_RUN_ID:-}}"
+    local expected_fixture_id="${3:-}"
+    local expected_version="${4:-}"
     local response
     if ! response="$(cleanup_get /skill/v1/skills "namespace=${CLEANUP_NAMESPACE}" "name=${skill}")"; then
         echo "query Skill ${CLEANUP_NAMESPACE}/${skill} failed" >&2
@@ -406,9 +410,20 @@ cleanup_delete_skill() {
         return 1
     fi
     if [[ -n "${CLEANUP_SKILL_OWNER}" ]] && ! jq -e \
-        --arg owner "${CLEANUP_SKILL_OWNER}" '
+        --arg owner "${CLEANUP_SKILL_OWNER}" \
+        --arg namespace "${CLEANUP_NAMESPACE}" \
+        --arg name "${skill}" \
+        --arg run_id "${expected_run_id}" \
+        --arg fixture_id "${expected_fixture_id}" \
+        --arg version "${expected_version}" '
         .resource != null and
-        .resource.ext["examples.owner"] == $owner
+        .resource.namespace == $namespace and
+        .resource.name == $name and
+        .resource.ext["examples.owner"] == $owner and
+        ($run_id == "" or .resource.ext["examples.run.id"] == $run_id) and
+        ($fixture_id == "" or .resource.ext["examples.fixture.id"] == $fixture_id) and
+        ($version == "" or
+            ((.resource.versionInfo.activeVersion // .resource.version_info.active_version // "") == $version))
     ' >/dev/null 2>&1 <<<"${response}"; then
         echo "refuse to delete unowned Skill ${CLEANUP_NAMESPACE}/${skill}: ${response}" >&2
         return 1

@@ -3,7 +3,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=lib.sh
+source "${SCRIPT_DIR}/lib.sh"
 SERVER="${POLARIS_SERVER:-}"
 NAMESPACE="${POLARIS_E2E_NAMESPACE:-go-agent-naming-e2e}"
 RUN_ID="${POLARIS_E2E_RUN_ID:-}"
@@ -12,14 +13,14 @@ TOTAL_TIMEOUT="${POLARIS_E2E_TOTAL_TIMEOUT:-10m}"
 GRPC_PORT="${POLARIS_GRPC_PORT:-8091}"
 HTTP_PORT="${POLARIS_HTTP_PORT:-8090}"
 BIN_DIR="${POLARIS_E2E_BIN_DIR:-}"
-LOG_DIR="${POLARIS_E2E_LOG_DIR:-${SCRIPT_DIR}/.logs}"
+LOG_DIR="${POLARIS_E2E_LOG_DIR:-${CLOUD_DIR}/.logs}"
 KEEP=false
 NO_BUILD=false
 
 usage() {
     cat <<'EOF'
 Usage:
-  POLARIS_SERVER=host bash integration/verify_auto_discovery.sh [options]
+  POLARIS_SERVER=host bash integration/cloud/verify-auto-discovery.sh [options]
 
 Options:
   --server=host          Polaris host (or POLARIS_SERVER)
@@ -46,7 +47,7 @@ are read only from the environment and never accepted as command-line
 arguments.
 
 For cloud runs that must survive SSH disconnection, use
-integration/run_retained.sh --suite=a2a-auto-discovery instead of --keep.
+integration/cloud/run-retained.sh --suite=a2a-auto-discovery instead of --keep.
 EOF
 }
 
@@ -109,7 +110,7 @@ if [[ -n "${package_target}" && "${package_target}" != "${host_target}" ]]; then
     die "binary package target is ${package_target}, current host is ${host_target}"
 fi
 
-[[ -n "${BIN_DIR}" ]] || BIN_DIR="${SCRIPT_DIR}/bin/${host_os}-${host_arch}"
+[[ -n "${BIN_DIR}" ]] || BIN_DIR="${ROOT_DIR}/integration/bin/${host_os}-${host_arch}"
 [[ "${BIN_DIR}" == /* ]] || BIN_DIR="${ROOT_DIR}/${BIN_DIR}"
 binary="${BIN_DIR}/a2a-auto-discovery.test"
 
@@ -124,7 +125,7 @@ if [[ ! -x "${binary}" ]]; then
     command -v "${go_bin}" >/dev/null 2>&1 || die "Go is required to build ${binary}: ${go_bin}"
     command -v make >/dev/null 2>&1 || die "make is required to build ${binary}"
     printf '[auto-discovery] building %s for %s\n' "${binary}" "${host_target}"
-    make -C "${SCRIPT_DIR}" build-auto-discovery \
+    make -C "${ROOT_DIR}/integration" build-auto-discovery \
         TARGET="${host_target}" \
         BIN_DIR="${BIN_DIR}" \
         GO="${go_bin}"
@@ -175,7 +176,7 @@ printf '[auto-discovery] log=%s\n' "${LOG_FILE}"
 printf '[auto-discovery] process_log=%s\n' "${PROCESS_LOG_FILE}"
 printf '[auto-discovery] workdir=%s\n' "${WORK_DIR}"
 if [[ "${KEEP}" == "true" ]]; then
-    printf '[auto-discovery] KEEP enabled; stop with Ctrl+C or cleanup.sh --run-id=%s\n' \
+    printf '[auto-discovery] KEEP enabled; stop with Ctrl+C or integration/cloud/cleanup.sh --run-id=%s\n' \
         "${RUN_ID}"
 fi
 
@@ -193,7 +194,7 @@ set -e
 
 printf '[auto-discovery] log: %s\n' "${LOG_FILE}" >&2
 if ((status != 0)); then
-    printf '[auto-discovery] cleanup after interruption: bash integration/cleanup.sh --run-id=%s --delete-service --force --polaris-server=%s --polaris-http-port=%s --namespace=%s\n' \
+    printf '[auto-discovery] cleanup after interruption: bash integration/cloud/cleanup.sh --run-id=%s --delete-services --force --polaris-server=%s --polaris-http-port=%s --namespace=%s\n' \
         "${RUN_ID}" "${SERVER}" "${HTTP_PORT}" "${NAMESPACE}" >&2
 fi
 exit "${status}"

@@ -6,16 +6,16 @@
 打包、上传、清理选项和日志回传的完整参数见
 [`README.zh_CN.md`](README.zh_CN.md)；各套件的进程、注册服务和断言细节见
 各子目录的 `test.zh_CN.md`；监控指标语义、Pull/Push 步骤见
-[`monitoring/README.zh_CN.md`](monitoring/README.zh_CN.md) 与
-[`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md)。
+[`monitoring/README.zh_CN.md`](../monitoring/README.zh_CN.md) 与
+[`monitoring/test.zh_CN.md`](../monitoring/test.zh_CN.md)。
 
 ## 测试范围与环境要求
 
 仓库级 integration 部署包包含全部预编译测试二进制、AgentCard 示例和监控运行器，
 面向 Linux x86_64（可通过 `--target` 交叉编译其他 OS/ARCH），不部署 Polaris
-Server。`integration/verify_all.sh` 默认验证以下 20 项：
+Server。`integration/cloud/run-e2e.sh` 默认验证以下 24 项：
 
-- 19 个测试二进制用例（见“默认测试清单”）。
+- 23 个测试二进制用例（见“默认测试清单”）。
 - 1 个真实监控验证运行：`run-cloud-push.sh`，默认 Push 模式、`success` 场景。
 
 目标环境必须满足：
@@ -55,16 +55,17 @@ PUT /metrics/job/polaris-client/callee_instance_type/mcp
 make -C integration package TARGET=linux/amd64
 
 # 等价入口
-./integration/build-materials.sh --target=linux/amd64
+./integration/cloud/build-package.sh --target=linux/amd64
 ```
 
 默认输出：
 
 ```text
-integration/dist/go-agent-naming-integration-<os>-<arch>-bin-<YYYYMMDD-HHMMSS>.zip
+integration/cloud/dist/go-agent-naming-integration-<os>-<arch>-bin-<YYYYMMDD-HHMMSS>.zip
 ```
 
-文件名带构建时间戳，重复构建不会覆盖旧包。包内包含仓库文件（排除 `.git`、
+文件名带构建时间戳，重复构建不会覆盖旧包；解压后的顶层目录与 ZIP 同名，
+同样带构建时间戳。包内包含仓库文件（排除 `.git`、
 本地目录、日志、缓存和既有构建产物）、`PACKAGE-INFO.txt`、`Makefile`、测试二进制
 （`a2a.test`、`a2a-auto-discovery.test`、`mcp.test`、`skill.test`、
 `a2a-agentcard.test`、`a2a-v0.test`、`monitoring.test`、`harness.test`）、
@@ -72,31 +73,31 @@ integration/dist/go-agent-naming-integration-<os>-<arch>-bin-<YYYYMMDD-HHMMSS>.z
 （`agent-provider`、`mcp-server`、`monitoring-caller`、`scenario-endpoints`、
 `scenario-caller`、`push-relay`）。
 
-`PACKAGE-INFO.txt` 记录 `format`、`built_at`、`git_branch`、`git_commit`、
+`PACKAGE-INFO.txt` 记录 `format`、`package`、`built_at`、`git_branch`、`git_commit`、
 `git_dirty`、`execution=binary`、`target`、`binary_dir`、
 `monitoring_mode_default=push`、`monitoring_scenario_default=success` 以及
 自动发现运行器使用的二进制和标签。其中两个 `monitoring_*_default` 字段仅供
-人工核对与排障，`verify_all.sh` 不读取它们；实际默认值在 `verify_all.sh` 中，
+人工核对与排障，`run-e2e.sh` 不读取它们；实际默认值在 `run-e2e.sh` 中，
 可用环境变量或命令行参数覆盖。监控二进制与其它二进制位于同一个
 `binary_dir`。脚本不会写入 Token 或带凭据的地址。
 
 上传并解压：
 
 ```bash
-scp integration/dist/<package>.zip <user>@<cloud-host>:~/
+scp integration/cloud/dist/<package>.zip <user>@<cloud-host>:~/
 
 # 在云端执行
 unzip <package>.zip
-cd go-agent-naming-integration
+cd <package-basename>
 cat PACKAGE-INFO.txt
 ```
 
-解压后的部署包内，本说明位于 `integration/test.md`。先查看入口参数：
+解压后的部署包内，本说明位于 `integration/cloud/test.md`。先查看入口参数：
 
 ```bash
-bash integration/verify_all.sh --help
-bash integration/verify_auto_discovery.sh --help
-bash integration/run_retained.sh --help
+bash integration/cloud/run-e2e.sh --help
+bash integration/cloud/verify-auto-discovery.sh --help
+bash integration/cloud/run-retained.sh --help
 ```
 
 ## 执行前检查
@@ -128,10 +129,10 @@ bash integration/run_retained.sh --help
 | `POLARIS_SERVICE_TOKEN` | 注册/心跳/反注册 Token，未设置时回退 `POLARIS_TOKEN` | 空 |
 | `PUSHGATEWAY_TOKEN` | Push 中继转发到 Pushgateway 的 Bearer Token | 空 |
 | `POLARIS_E2E_NAMESPACE` | 测试 namespace | `go-agent-naming-e2e` |
-| `POLARIS_E2E_RUN_ID` | 运行标识，服务名和日志目录使用 | 时间戳 + 进程号 |
+| `POLARIS_E2E_RUN_ID` | 运行标识，服务名和日志目录使用 | 自动生成（时间戳 + 进程号），无需手工传入 |
 | `POLARIS_E2E_TIMEOUT` | 单次操作等待超时 | `30s` |
 | `POLARIS_E2E_TOTAL_TIMEOUT` | 每个用例二进制的 `-test.timeout` | `20m` |
-| `POLARIS_E2E_LOG_DIR` | 汇总与用例日志根目录 | `integration/.logs` |
+| `POLARIS_E2E_LOG_DIR` | 汇总与用例日志根目录 | `integration/cloud/.logs` |
 | `POLARIS_E2E_BIN_DIR` | 预编译二进制目录 | `integration/bin/<os>-<arch>` |
 | `POLARIS_PUSHGATEWAY_ADDRESS` | Push 监控网关地址 | `http://<POLARIS_SERVER>:9091` |
 | `POLARIS_MONITORING_MODE` | 监控模式：`push`、`pull`、`none` | `push` |
@@ -139,28 +140,27 @@ bash integration/run_retained.sh --help
 
 ## 测试入口与选择规则
 
-### 统一入口 verify_all.sh
+### 统一入口 run-e2e.sh
 
 ```bash
 # 默认执行全部套件，然后以 Push + success 执行真实监控验证
 export POLARIS_SERVER=<polaris-host>
-bash integration/verify_all.sh --run-id=cloud-verify-01
+bash integration/cloud/run-e2e.sh
 
 # Pushgateway 不在 http://<polaris-server>:9091 时指定
-bash integration/verify_all.sh \
-  --run-id=cloud-verify-02 \
-  --pushgateway-address=http://<pushgateway>:9091
+bash integration/cloud/run-e2e.sh --pushgateway-address=http://<pushgateway>:9091
 
 # 监控使用 Pull 指标内容验证
-bash integration/verify_all.sh --run-id=cloud-verify-pull --monitoring-mode=pull
+bash integration/cloud/run-e2e.sh --monitoring-mode=pull
 
 # 只跳过监控验证，套件仍全部执行
-bash integration/verify_all.sh --run-id=cloud-suites-only --monitoring-mode=none
+bash integration/cloud/run-e2e.sh --monitoring-mode=none
 
 # mixed 失败与耗时场景
-bash integration/verify_all.sh \
-  --run-id=cloud-verify-mixed \
-  --monitoring-scenario=mixed
+bash integration/cloud/run-e2e.sh --monitoring-scenario=mixed
+
+# 保留所有测试/监控进程及远端服务、Skill 和资源，直到显式 cleanup
+bash integration/cloud/run-e2e.sh --retain
 ```
 
 常用选项：
@@ -169,9 +169,12 @@ bash integration/verify_all.sh \
 | --- | --- |
 | `--server=host` | 设置 `POLARIS_SERVER` |
 | `--namespace=name` | 设置 `POLARIS_E2E_NAMESPACE` |
-| `--run-id=id` | 设置 `POLARIS_E2E_RUN_ID`，只允许 `[A-Za-z0-9._-]` |
+| `--run-id=id` | 可选；显式指定 `POLARIS_E2E_RUN_ID`，不传则自动生成，只允许 `[A-Za-z0-9._-]` |
 | `--timeout=30s` | 设置 `POLARIS_E2E_TIMEOUT` |
 | `--bin-dir=DIR` | 指定预编译二进制目录 |
+| `--prepare-fixtures` / `--no-prepare-fixtures` | 自动准备或复用共享 Skill fixture（默认启用）；跳过时需预置 `POLARIS_SKILL_NAME`/`POLARIS_SKILL_VERSION` |
+| `--fixture-timeout=SECONDS` | 共享 Skill 可见/发布超时，默认 `60` |
+| `--retain` | 保留所有测试进程、监控进程、远端服务、Skill 和监控资源，直到 cleanup |
 | `--monitoring-mode=push|pull|none` | 监控验证模式，默认 `push` |
 | `--monitoring-scenario=success|mixed` | 监控场景，默认 `success` |
 | `--pushgateway-address=URL` | Push 模式网关地址，必须以 `http://` 或 `https://` 开头 |
@@ -180,8 +183,11 @@ bash integration/verify_all.sh \
 
 选择规则与校验：
 
-- 不传监控参数时，先执行全部 8 个测试二进制中的 19 个用例，再执行真实 Push
+- 不传监控参数时，先执行全部 8 个测试二进制中的 23 个用例，再执行真实 Push
   监控验证。
+- `--retain` 为每个用例启动独立 detached 进程并等待 `KEEP` 标记，将清单写入
+  `integration/cloud/.retained/<run-id>/manifest.tsv`；监控阶段以
+  `--keep-processes` 启动。命令返回后不会删除任何进程、服务、Skill 或资源。
 - `--monitoring-mode=pull` 时，套件结束后调用 `monitoring/run-local-pull.sh`，
   要求主调端 `/metrics` 的指标内容精确匹配场景预期。
 - `--monitoring-mode=none` 时只执行测试二进制用例，不校验监控专用二进制；此时
@@ -193,45 +199,46 @@ bash integration/verify_all.sh \
 - 云端包中的 `PACKAGE-INFO.txt` 若记录了 `target`，运行器会核对目标平台与当前
   主机一致，不一致时退出码 2。
 
-### 独立入口 verify_auto_discovery.sh
+### 独立入口 verify-auto-discovery.sh
 
 只验证真实 `polaris-go` `AgentDiscoveryAPI` 自动搜索用例，适合在云端单独复核：
 
 ```bash
-bash integration/verify_auto_discovery.sh \
+bash integration/cloud/verify-auto-discovery.sh \
   --server=<polaris-host> \
-  --namespace=go-agent-naming-e2e \
-  --run-id=cloud-auto-discovery-01
+  --namespace=go-agent-naming-e2e
 ```
 
 该脚本使用 `integration,polaris_agent_discovery` 构建的
 `a2a-auto-discovery.test`，注册两个真实 A2A Provider，搜索服务端目录，只调用
 选中的 Provider，并验证候选失效、跳数限制和懒加载 SubAgent handoff。二进制
 不存在时源码目录会自动构建；云端包缺少该二进制时直接失败。独立运行
-`a2a.test` 时同一用例走测试内 raw gRPC 目录；`verify_all.sh` 只运行
+`a2a.test` 时同一用例走测试内 raw gRPC 目录；`run-e2e.sh` 只运行
 `a2a-auto-discovery.test` 中的 SDK-backed 版本，并在 `a2a.test` 中跳过它。
 
 常用选项：`--server`、`--namespace`、`--run-id`、`--timeout`（默认 `30s`）、
 `--total-timeout`（默认 `10m`）、`--grpc-port`（默认 `8091`）、`--http-port`
 （默认 `8090`）、`--bin-dir`、`--no-build`、`--keep`。云端长时间保留请优先用
-`run_retained.sh`，不要用 `--keep`。
+`run-retained.sh`，不要用 `--keep`。
 
-### 保留进程入口 run_retained.sh
+### 保留进程入口 run-retained.sh
 
-需要在断言通过后继续检查服务、Skill 或 Provider 进程时使用：
+需要在断言通过后继续检查服务、Skill 或 Provider 进程时，可使用
+`run-e2e.sh --retain` 或只保留指定套件：
 
 ```bash
-bash integration/run_retained.sh \
-  --run-id inspect-01 \
-  --suite=a2a,a2a-auto-discovery,a2a-agentcard,a2a-v0,skill
+bash integration/cloud/run-retained.sh \
+  --suite=a2a,a2a-dynamic-skill,a2a-auto-discovery,mcp,skill,skill-console,a2a-agentcard,a2a-v0
 ```
 
-`--suite` 支持 `a2a`、`a2a-auto-discovery`、`mcp`、`skill`、`skill-mounted`、
-`a2a-agentcard`、`a2a-v0`、`agentcard-10`、`agentcard-03`、`agentcard-noserve`；
-`skill` 会同时启动 `skill`（published 显式引用）和 `skill-mounted`（Agent
-注册后挂载并动态刷新）两个进程，只保留后者可传 `--suite=skill-mounted`。每个
-选中的套件在独立分离进程中运行，断言通过后进入 keep 模式并阻塞；run ID、进程
-manifest 保存在 `integration/.retained/<run-id>/`。该命令不会自动清理。
+`--suite` 支持 `a2a`、`a2a-dynamic-skill`、`a2a-auto-discovery`、`mcp`、
+`skill`、`skill-mounted`、`skill-console`、`a2a-agentcard`、`agentcard-skill`、
+`a2a-v0`、`agentcard-10`、`agentcard-03`、`agentcard-noserve`。`skill` 会启动
+`skill`（published）、`skill-mounted`（预挂载）、`skill-console`（重复请求复用
+安装缓存）；`a2a` 同时包含 `a2a-dynamic-skill`（注册后挂载并动态刷新），
+`a2a-agentcard` 同时包含 `agentcard-skill`。每个选中的套件在独立分离进程中运行，
+断言通过后进入 keep 模式并阻塞；run ID 自动生成，进程 manifest 保存在
+`integration/cloud/.retained/<run-id>/`。该命令不会自动清理。
 
 ### 独立监控入口
 
@@ -260,58 +267,78 @@ bash integration/monitoring/run-local-pull.sh \
 
 ## 默认测试清单
 
-`verify_all.sh` 按以下顺序执行 19 个测试二进制用例，再执行真实监控验证：
+`run-e2e.sh` 按以下顺序执行 23 个测试二进制用例，再执行真实监控验证：
 
 | 顺序 | 套件 / 用例 | 验证内容 | 真实依赖 | 详细说明 |
 | ---: | --- | --- | --- | --- |
-| 1 | `a2a/TestA2ARegistrationDiscoveryStreamingAndCancellation` | AI_AGENT 注册、AgentCard 发现、单次调用、流式事件与取消 | Polaris、loopback A2A | [`a2a/test.zh_CN.md`](a2a/test.zh_CN.md) |
-| 2 | `a2a-auto-discovery/TestA2AAutoDiscoverySearchInvalidationAndInvocation` | 真实 `AgentDiscoveryAPI` 目录搜索、候选失效、跳数限制、懒加载 SubAgent | Polaris（支持类型过滤目录）、loopback A2A | [`a2a/test.zh_CN.md`](a2a/test.zh_CN.md) |
-| 3 | `mcp/TestMCPMetadataContractDiscoveryAndPool` | MCP metadata、Service Contract 收集与上报、Pool 发现、`echo` 工具调用、Console feature 校验 | Polaris、loopback MCP | [`mcp/test.zh_CN.md`](mcp/test.zh_CN.md) |
-| 4 | `mcp/TestMCPContractLifecycle` | 反注册后契约保留、同版本更新、空目录保持摘要与 revision、版本隔离 | Polaris | [`mcp/test.zh_CN.md`](mcp/test.zh_CN.md) |
-| 5 | `skill/TestPublishedSkillInstallAndModelInjection` | Skill 发布、下载、安装、`skill_load` 注入模型请求、A2A 返回 `skill-loaded` | Polaris、Skill gRPC、loopback A2A、脚本化模型 | [`skill/test.zh_CN.md`](skill/test.zh_CN.md) |
-| 6 | `skill/TestMountedSkillRefreshAfterRegistration` | 注册无挂载 Agent，`/skill-list` 返回 `No skills` → Console `AgentAPI.MountSkills` 挂载 Skill → 周期刷新后 `/skill-list`、`/skill <name>` 返回名称与正文 → 实例 ID、注册端口、业务端口不变 | Polaris、Console/AgentAPI、Skill gRPC、loopback A2A、命令型 Agent | [`skill/test.zh_CN.md`](skill/test.zh_CN.md) |
-| 7 | `a2a-agentcard/TestPrebuiltAgentCardExamples-provider` | 预编译 `agentcard-provider` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 8 | `a2a-agentcard/TestPrebuiltAgentCardExamples-client` | 预编译 `agentcard-client` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 9 | `a2a-agentcard/TestExampleProcessDirUsesConfiguredRoot` | 子进程目录独立、位于配置根下且各自包含 `log/` 与 `POLARIS_E2E_CASE_ROOT` | 无 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 10 | `a2a-agentcard/TestA2AAgentCardExampleAcrossProcesses` | 3 个 Provider 子进程（Agent A、Agent B v1/v2）+ 1 个 Client 子进程，跨进程双版本调用 | Polaris、4 个子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 11 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-10` | 1.0 AgentCard 单卡三接口：JSON-RPC 1.0、JSON-RPC 0.3、HTTP+JSON 1.0 均可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 12 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-03` | 0.3 顶层字段与 `additionalInterfaces`，同一实例三接口可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 13 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-no-serve` | `-no-serve` 不监听业务端口，`ai-agent-card` 与文件字节完全一致 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](a2a-agentcard/test.zh_CN.md) |
-| 14 | `a2a-v0/TestA2AV02RegistrationDiscoveryCallAndPullMonitoring` | AgentCard 0.3 + 接口协议 0.2.5 选择、`message/send` / `message/stream`、完成上报与 Pull 指标 5 组/35 样本 | Polaris、loopback A2A v0.2.5 | [`a2a-v0/test.zh_CN.md`](a2a-v0/test.zh_CN.md) |
-| 15 | `monitoring/TestPullCallMetrics` | mock Polaris + loopback fixture 下 Pull 指标精确 8 组/56 样本与七项指标值 | 无（进程内 mock 与 loopback） | [`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md) |
-| 16 | `monitoring/TestPushCallMetrics` | v2 Push 批次路径、版本/上下文/批次/完成分钟头、七项指标、Agent/MCP 隔离、v1 微服务旧路径 | 无（本地 Pushgateway 协议接收端） | [`monitoring/test.zh_CN.md`](monitoring/test.zh_CN.md) |
-| 17 | `harness/TestValidateSkillOwnership` | Skill 归属 `owner`/`run.id` 校验与身份不一致拒绝 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
-| 18 | `harness/TestSkillPublishNotBeforeCrossesSecondBoundary` | Skill 发布等待跨秒逻辑 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
-| 19 | `harness/TestCaseRuntimeUsesConfiguredRoot` | 用例日志目录、LocalCache 持久化目录隔离 | 无 | 源码 [`internal/harness/config_test.go`](internal/harness/config_test.go) |
-| 20 | 真实监控验证（默认 `push` + `success`） | 真实 Polaris 注册/发现/调用，Pushgateway 接收 Agent 与 MCP v2 批次；可选 Pull 验证指标内容 | Polaris、真实示例二进制、Pushgateway | [`monitoring/README.zh_CN.md`](monitoring/README.zh_CN.md) |
+| 1 | `a2a/TestA2ARegistrationDiscoveryStreamingAndCancellation` | AI_AGENT 注册、AgentCard 发现、单次调用、流式事件与取消 | Polaris、loopback A2A | [`a2a/test.zh_CN.md`](../a2a/test.zh_CN.md) |
+| 2 | `a2a/TestDynamicSkillMountAfterRegistration` | 注册时无挂载 Agent，Console 挂载复用共享 Skill 后周期刷新，`/skill-list` 与 `/skill <name>` 返回正文且实例身份不变 | Polaris、Console/AgentAPI、Skill gRPC、loopback A2A | [`a2a/test.zh_CN.md`](../a2a/test.zh_CN.md) |
+| 3 | `a2a-auto-discovery/TestA2AAutoDiscoverySearchInvalidationAndInvocation` | 真实 `AgentDiscoveryAPI` 目录搜索、候选失效、跳数限制、懒加载 SubAgent | Polaris（支持类型过滤目录）、loopback A2A | [`a2a/test.zh_CN.md`](../a2a/test.zh_CN.md) |
+| 4 | `mcp/TestMCPMetadataContractDiscoveryAndPool` | MCP metadata、Service Contract 收集与上报、Pool 发现、`echo` 工具调用、Console feature 校验 | Polaris、loopback MCP | [`mcp/test.zh_CN.md`](../mcp/test.zh_CN.md) |
+| 5 | `mcp/TestMCPContractLifecycle` | 反注册后契约保留、同版本更新、空目录保持摘要与 revision、版本隔离 | Polaris | [`mcp/test.zh_CN.md`](../mcp/test.zh_CN.md) |
+| 6 | `skill/TestPublishedSkillInstallAndModelInjection` | 复用云端共享 Skill，下载安装、`skill_load` 注入模型请求、A2A 返回 `skill-loaded` | Polaris、Skill gRPC、loopback A2A、脚本化模型 | [`skill/test.zh_CN.md`](../skill/test.zh_CN.md) |
+| 7 | `skill/TestMountedSkillLoadedBeforeRegistration` | 启动前通过 Console 将共享 Skill 预挂载到 Agent 服务，Runtime 从挂载加载并通过 `/skill-list`、`/skill <name>` 返回正文 | Polaris、Console/AgentAPI、Skill gRPC、loopback A2A、命令型 Agent | [`skill/test.zh_CN.md`](../skill/test.zh_CN.md) |
+| 8 | `skill/TestConsoleAgentSkillRepeatedCalls` | 同一 Agent、Loader 和编译图连续处理 `/skill-list`、`/skill <name>` 两轮请求，首次安装后复用缓存且实例身份不变 | Polaris、Skill gRPC、loopback A2A、命令型 Agent | [`skill/test.zh_CN.md`](../skill/test.zh_CN.md) |
+| 9 | `a2a-agentcard/TestPrebuiltAgentCardExamples-provider` | 预编译 `agentcard-provider` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 10 | `a2a-agentcard/TestPrebuiltAgentCardExamples-client` | 预编译 `agentcard-client` 存在且可执行 | 无 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 11 | `a2a-agentcard/TestExampleProcessDirUsesConfiguredRoot` | 子进程目录独立、位于配置根下且各自包含 `log/` 与 `POLARIS_E2E_CASE_ROOT` | 无 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 12 | `a2a-agentcard/TestA2AAgentCardExampleAcrossProcesses` | 3 个 Provider 子进程（Agent A、Agent B v1/v2）+ 1 个 Client 子进程，跨进程双版本调用 | Polaris、4 个子进程 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 13 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-10` | 1.0 AgentCard 单卡三接口：JSON-RPC 1.0、JSON-RPC 0.3、HTTP+JSON 1.0 均可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 14 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-schema-03` | 0.3 顶层字段与 `additionalInterfaces`，同一实例三接口可调用 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 15 | `a2a-agentcard/TestAgentCardMultiProtocolProvider-no-serve` | `-no-serve` 不监听业务端口，`ai-agent-card` 与文件字节完全一致 | Polaris、Provider 子进程 | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 16 | `a2a-agentcard/TestAgentCardMountedSkill` | 将共享 Skill 挂载到 Agent 服务，AgentCard 暴露该 Skill，A2A `/skill-list`、`/skill <name>` 返回共享正文 | Polaris、Console/AgentAPI、Skill gRPC、loopback A2A | [`a2a-agentcard/test.zh_CN.md`](../a2a-agentcard/test.zh_CN.md) |
+| 17 | `a2a-v0/TestA2AV02RegistrationDiscoveryCallAndPullMonitoring` | AgentCard 0.3 + 接口协议 0.2.5 选择、`message/send` / `message/stream`、完成上报与 Pull 指标 5 组/35 样本 | Polaris、loopback A2A v0.2.5 | [`a2a-v0/test.zh_CN.md`](../a2a-v0/test.zh_CN.md) |
+| 18 | `monitoring/TestPullCallMetrics` | mock Polaris + loopback fixture 下 Pull 指标精确 8 组/56 样本与七项指标值 | 无（进程内 mock 与 loopback） | [`monitoring/test.zh_CN.md`](../monitoring/test.zh_CN.md) |
+| 19 | `monitoring/TestPushCallMetrics` | v2 Push 批次路径、版本/上下文/批次/完成分钟头、七项指标、Agent/MCP 隔离、v1 微服务旧路径 | 无（本地 Pushgateway 协议接收端） | [`monitoring/test.zh_CN.md`](../monitoring/test.zh_CN.md) |
+| 20 | `harness/TestSharedSkillProbeText` | 共享 Skill 正文探针解析，适配自动 fixture 与外部 Skill | 无 | 源码 [`internal/harness/config_test.go`](../internal/harness/config_test.go) |
+| 21 | `harness/TestConnectSharedSkillRequiresEnvironment` | 未配置共享 Skill 环境变量时明确失败 | 无 | 源码 [`internal/harness/config_test.go`](../internal/harness/config_test.go) |
+| 22 | `harness/TestSkillContentFromPackage` | 从 Skill ZIP 提取 `SKILL.md` | 无 | 源码 [`internal/harness/config_test.go`](../internal/harness/config_test.go) |
+| 23 | `harness/TestCaseRuntimeUsesConfiguredRoot` | 用例日志目录与 LocalCache 持久化目录隔离 | 无 | 源码 [`internal/harness/config_test.go`](../internal/harness/config_test.go) |
+| 24 | 真实监控验证（默认 `push` + `success`） | 真实 Polaris 注册/发现/调用，Pushgateway 接收 Agent 与 MCP v2 批次；可选 Pull 验证指标内容 | Polaris、真实示例二进制、Pushgateway | [`monitoring/README.zh_CN.md`](../monitoring/README.zh_CN.md) |
 
 `TestA2AAutoDiscoverySearchInvalidationAndInvocation` 在 `a2a.test` 中还有一份
-使用测试内 raw gRPC 目录的实现；`verify_all.sh` 通过 `case_specs` 跳过它，
+使用测试内 raw gRPC 目录的实现；`run-e2e.sh` 通过 `case_specs` 跳过它，
 由 `a2a-auto-discovery.test` 独占执行，避免重复运行。
 
 ## Fixture 与资源生命周期
 
-Go 集成测试不依赖预置 fixture 脚本。每个用例自行创建带 run ID 的独占服务和
-Skill，并在 `t.Cleanup` 中删除自己创建的资源；共享 namespace 保留。服务名格式
-为 `gan-e2e-<run-id>-*`：
+`integration/cloud/fixtures.sh prepare` 在每轮云端运行前只准备一份共享 Skill：
+
+- 未设置 `POLARIS_SKILL_NAME` 时，创建并发布
+  `gan-e2e-<run-id>-shared-skill@1.0.0`，正文包含
+  `POLARIS_SKILL_MARKER=marker-<run-id>`。
+- 已设置 `POLARIS_SKILL_NAME`（以及可选 `POLARIS_SKILL_VERSION`）时复用外部
+  已发布 Skill，标记为 external，不创建也不删除。
+- `POLARIS_SKILL_NAME`、`POLARIS_SKILL_VERSION` 和 `POLARIS_SKILL_MARKER`
+  写入 `integration/cloud/.logs/<run-id>/fixtures.env` 并导出给所有用例。
+  每个 Skill 用例只执行下载、安装、加载或挂载，不再逐个创建或发布 Skill。
+- 自动创建 Skill 的归属状态位于
+  `integration/cloud/.logs/<run-id>/fixtures.json`，包含
+  `owner`、`run_id`、`fixture_id` 与 `activeVersion`；`--retain` 时保留该
+  fixture 和状态文件，直到 `cleanup.sh --delete-services` 校验归属后删除。
+
+每个用例仍自行创建带 run ID 的独占 Agent/MCP 服务；共享 namespace 保留。服务名
+格式为 `gan-e2e-<run-id>-*`：
 
 | 套件 | 创建的服务 / Skill |
 | --- | --- |
-| a2a | `gan-e2e-<run-id>-a2a` |
+| 共享 fixture | 一份 Skill `gan-e2e-<run-id>-shared-skill@1.0.0`（外部 `POLARIS_SKILL_NAME` 时复用） |
+| a2a | `gan-e2e-<run-id>-a2a`、`gan-e2e-<run-id>-a2a-dynamic-skill-agent` |
 | a2a-auto-discovery | `gan-e2e-<run-id>-auto-billing`、`-auto-order`、`-auto-coordinator`（仅本地，不注册） |
 | mcp | `gan-e2e-<run-id>-mcp`、`gan-e2e-<run-id>-mcp-lifecycle` 及其 MCP Contract |
-| skill | `gan-e2e-<run-id>-skill-agent`、`gan-e2e-<run-id>-mounted-skill-agent`、已发布 Skill `gan-e2e-<run-id>-skill@1.0.0`、`gan-e2e-<run-id>-mounted-skill@1.0.0` |
-| a2a-agentcard | `gan-e2e-<run-id>-agent-a`、`-agent-b`、`-agentcard-10`、`-agentcard-03`、`-agentcard-noserve` |
+| skill | `gan-e2e-<run-id>-skill-published-agent`、`-skill-mounted-agent`、`-skill-console-agent` |
+| a2a-agentcard | `gan-e2e-<run-id>-agent-a`、`-agent-b`、`-agentcard-10`、`-agentcard-03`、`-agentcard-noserve`、`-agentcard-skill` |
 | a2a-v0 | `gan-e2e-<run-id>-a2a-v0` |
 | 真实监控 | `gan-monitor-<run-id>-agent`、`gan-monitor-<run-id>-mcp` 及该轮独占版本的 MCP Contract |
 
-经 `verify_all.sh` 调用监控时，`--namespace` 取 `POLARIS_E2E_NAMESPACE`（默认
+经 `run-e2e.sh` 调用监控时，`--namespace` 取 `POLARIS_E2E_NAMESPACE`（默认
 `go-agent-naming-e2e`），与集成套件共用 namespace；独立运行监控脚本时默认
 `go-agent-naming-examples`。
 
 普通服务在创建时写入归属 metadata：
 `examples.owner=trpc-agent-naming-polarismesh-e2e` 与
-`examples.run.id=<run-id>`；已发布 Skill 的 `ext` 同样记录这两个字段。
+`examples.run.id=<run-id>`。共享 Skill 的 `ext` 还记录
+`examples.fixture.id=<shared-skill-name>`，状态写入 `fixtures.json`。
 真实监控服务带有
 `examples.owner=trpc-agent-naming-polarismesh-examples` 与
 `examples.monitoring_run=<owner>:<run-nonce>`，MCP Contract 版本为
@@ -320,49 +347,65 @@ Skill，并在 `t.Cleanup` 中删除自己创建的资源；共享 namespace 保
 生命周期规则：
 
 - 每个用例进程反注册自己的 Provider 实例，并删除本轮 AI_AGENT、MCP_SERVER
-  服务、MCP Contract 和 Skill；断言失败也会执行 `t.Cleanup`。
-- `verify_all.sh` 给每个用例独立进程和独立目录，子进程再使用该用例目录下
+  服务和 MCP Contract；测试本身不创建或删除 Skill。断言失败也会执行
+  `t.Cleanup`。
+- `run-e2e.sh` 普通模式退出时调用 `fixtures.sh cleanup` 清理自动创建的共享
+  Skill；外部 Skill 保持不变。
+- `run-e2e.sh` 给每个用例独立进程和独立目录，子进程再使用该用例目录下
   `processes/` 中的唯一目录，并各自拥有 `log/` 与 `polaris/`，互不覆盖。
-- 真实监控运行器在结束时停止 Provider、Caller、Push 中继，删除本轮自有服务、
-  实例与 MCP Contract；namespace 保留。自动清理失败会使该次运行返回非零。
-- retained 运行或强制终止可能留下资源，需要按“清理与异常恢复”人工处理。
+- 真实监控运行器在普通模式下结束时停止 Provider、Caller、Push 中继，删除本轮
+  自有服务、实例与 MCP Contract；namespace 保留。自动清理失败会使该次运行
+  返回非零。
+- `--retain` 会让测试进程在 `t.Cleanup` 前阻塞、监控以 `--keep-processes` 运行，
+  因此测试/监控进程、远端服务、实例、共享 Skill fixture 与监控资源全部保留，直到
+  `cleanup.sh --delete-services` 停止进程并按归属校验删除。强制终止或清理失败
+  可能留下资源，需要按“清理与异常恢复”人工处理。
 
 ## 云端统一执行流程
 
-`integration/verify_all.sh` 的实际执行顺序：
+`integration/cloud/run-e2e.sh` 的实际执行顺序：
 
 1. 解析参数，校验 `POLARIS_SERVER`、监控模式、监控场景、Pushgateway 地址格式
-   和运行 ID；非法参数以退出码 2 结束。
-2. 创建 `integration/.logs/<run-id>/` 与汇总日志
-   `integration/.logs/<run-id>.log`。若解压包中存在 `PACKAGE-INFO.txt`，核对
+   和（可选）运行 ID；未指定时自动生成运行 ID，非法参数以退出码 2 结束。
+2. 创建 `integration/cloud/.logs/<run-id>/` 与汇总日志
+   `integration/cloud/.logs/<run-id>.log`。若解压包中存在 `PACKAGE-INFO.txt`，核对
    `target` 与当前主机 OS/ARCH 一致。
 3. 解析二进制目录：优先 `--bin-dir`，其次 `POLARIS_E2E_BIN_DIR`，否则
    `integration/bin/<os>-<arch>`。校验 8 个测试二进制、`agentcard-provider`、
    `agentcard-client`；监控模式非 `none` 时再校验 `agent-provider`、
    `mcp-server`、`monitoring-caller`，`mixed` 追加 `scenario-endpoints`、
    `scenario-caller`，`push` 追加 `push-relay`。缺失时退出码 2。
-4. 按固定顺序遍历测试二进制：`a2a.test`、`a2a-auto-discovery.test`、
+4. 默认调用 `integration/cloud/fixtures.sh prepare`，创建或复用一份共享
+   Skill，并将 `POLARIS_SKILL_NAME`、`POLARIS_SKILL_VERSION`、
+   `POLARIS_SKILL_MARKER` 导出给测试子进程；`--no-prepare-fixtures` 时要求
+   环境已提供名称与版本。
+5. 按固定顺序遍历测试二进制：`a2a.test`、`a2a-auto-discovery.test`、
    `mcp.test`、`skill.test`、`a2a-agentcard.test`、`a2a-v0.test`、
    `monitoring.test`、`harness.test`。每个二进制先以 `-test.list '^Test'`
    枚举测试，再按 `case_specs` 映射为独立 case。
-5. 每个 case 在 `integration/.logs/<run-id>/<suite>/<case_id>/` 中启动独立进程，
+6. 每个 case 在 `integration/cloud/.logs/<run-id>/<suite>/<case_id>/` 中启动独立进程，
    设置 `POLARIS_E2E_PROCESS_ROOT=<work_dir>/processes` 与
    `POLARIS_E2E_CASE_ROOT=<work_dir>`，传入 `-test.count=1`、
    `-test.timeout=${POLARIS_E2E_TOTAL_TIMEOUT:-20m}` 和 `-test.run=<pattern>`；
-   任一 case 失败会置总状态为失败，但继续执行其余 case。
-6. 校验 SDK-backed 自动发现 case 确实运行过；若未运行按失败处理。
-7. 若监控模式不是 `none`，按模式调用
+   任一 case 失败会置总状态为失败，但继续执行其余 case。传入 `--retain` 时，
+   每个 case 以 `POLARIS_E2E_KEEP=1`、`-test.timeout=0` 启动 detached 进程，
+   等待 `KEEP` ready 文件后将身份写入
+   `integration/cloud/.retained/<run-id>/manifest.tsv`，然后继续下一个 case。
+7. 校验 SDK-backed 自动发现 case 确实运行过；若未运行按失败处理。
+8. 若监控模式不是 `none`，按模式调用
    `integration/monitoring/run-cloud-push.sh`（`push`，默认）或
    `integration/monitoring/run-local-pull.sh`（`pull`），传入
    `--polaris-server`、`--polaris-grpc-port`、`--polaris-http-port`、
    `--namespace`、`--run-id`、`--scenario`、`--bin-dir`、`--log-dir`，Push 模式
-   追加 `--pushgateway-address`。监控日志位于
-   `integration/.logs/<run-id>-push/` 或 `<run-id>-pull/`。
-8. 所有套件和监控都成功时退出码为 0；任一阶段失败退出码非零。汇总日志写入
-   `integration/.logs/<run-id>.log`。
+   追加 `--pushgateway-address`；`--retain` 时追加 `--keep-processes`。监控日志位于
+   `integration/cloud/.logs/<run-id>-push/` 或 `<run-id>-pull/`。
+9. 退出时普通模式调用 `fixtures.sh cleanup` 删除自动创建的共享 Skill；
+   `--retain` 保留 fixture 与状态文件。
+10. 所有套件和监控都成功时退出码为 0；任一阶段失败退出码非零。汇总日志写入
+   `integration/cloud/.logs/<run-id>.log`。
 
-注意：`verify_all.sh` 只执行部署包中已存在的二进制，不会在云端调用 `go test`
-或 `go build`；`verify_auto_discovery.sh` 在源码目录且二进制缺失时会自动构建，
+注意：`run-e2e.sh` 只执行部署包中已存在的二进制，不会在云端调用 `go test`
+或 `go build`；`verify-auto-discovery.sh` 在源码目录且二进制缺失时会自动构建，
 云端包缺少该二进制时直接报错。
 
 ## 云端 Push 监控验证
@@ -372,7 +415,7 @@ Skill，并在 `t.Cleanup` 中删除自己创建的资源；共享 namespace 保
 
 ### 执行步骤
 
-1. 运行器在 `integration/.logs/<run-id>-push/` 创建本轮目录，写入 `run.log`、
+1. 运行器在 `integration/cloud/.logs/<run-id>-push/` 创建本轮目录，写入 `run.log`、
    `state.env`、`processes.tsv` 和 `monitoring-push.yaml`。
 2. 通过 Console HTTP API 确认 namespace 存在，并创建带本轮归属 metadata 的
    `gan-monitor-<run-id>-agent` 与 `gan-monitor-<run-id>-mcp`。
@@ -401,8 +444,9 @@ Skill，并在 `t.Cleanup` 中删除自己创建的资源；共享 namespace 保
 9. 运行器轮询两个接收标记，直到两者都满足：`callee_instance_type` 分别为
    `agent`/`mcp`、`gateway_status` 为 200 或 202、`sdk_context_id` 与 `batch_id`
    非空、`completed_minute > 0` 且为 60 的整数倍。
-10. 结束后停止 Caller、Provider 与中继，删除本轮创建的 MCP Contract、实例和
-    两个服务，并归档本轮目录。
+10. 普通模式结束后停止 Caller、Provider 与中继，删除本轮创建的 MCP Contract、实例和
+    两个服务，并归档本轮目录；`--retain`/`--keep-processes` 时保留这些进程、
+    两个服务与 MCP Contract，直到 `cleanup.sh --delete-services`。
 
 ### 场景与预期
 
@@ -430,13 +474,11 @@ Skill，并在 `t.Cleanup` 中删除自己创建的资源；共享 namespace 保
 ### 常用命令
 
 ```bash
-# 默认 Push + success（集成在 verify_all.sh 中）
-bash integration/verify_all.sh --run-id=cloud-verify-01
+# 默认 Push + success（集成在 run-e2e.sh 中）
+bash integration/cloud/run-e2e.sh
 
 # Push + mixed
-bash integration/verify_all.sh \
-  --run-id=cloud-verify-mixed \
-  --monitoring-scenario=mixed
+bash integration/cloud/run-e2e.sh --monitoring-scenario=mixed
 
 # 只运行 Push 监控
 bash integration/monitoring/run-cloud-push.sh \
@@ -479,12 +521,16 @@ success、4xx、5xx、总耗时、最大耗时和最小耗时。
 
 ## 结果、判定标准与产物
 
-### verify_all 目录结构
+### run-e2e 目录结构
 
 ```text
-integration/.logs/
+integration/cloud/.logs/
 ├── <run-id>.log                         # 汇总日志
 ├── <run-id>/
+│   ├── fixtures.json                    # 共享 Skill 归属状态
+│   ├── fixtures.env                     # POLARIS_SKILL_* 导出值
+│   ├── fixtures-prepare.log
+│   ├── fixtures-cleanup.log
 │   ├── a2a/<case>/log/<case>.log
 │   ├── a2a/<case>/processes/
 │   ├── a2a-auto-discovery/<case>/...
@@ -526,18 +572,18 @@ integration/.logs/
 
 ### 判定标准
 
-- `verify_all.sh` 返回退出码 0，且 `integration/.logs/<run-id>.log` 中每个
+- `run-e2e.sh` 返回退出码 0，且 `integration/cloud/.logs/<run-id>.log` 中每个
   `[verify] suite=... case=...` 对应的进程均无失败输出。
 - 每个选中的测试二进制用例进程退出码为 0；`-test.count=1` 下无重复执行。
 - 默认 Push 监控：`push-agent.accepted.json` 与 `push-mcp.accepted.json` 均存在
   且字段校验通过（见“云端 Push 监控验证”第 9 步）。
 - Pull 监控：合并后的 `pull.metrics` 精确匹配所选场景的序列数、样本数和七项
   指标值。
-- 使用 `--monitoring-mode=none` 时，只要求 19 个测试二进制用例全部通过。
+- 使用 `--monitoring-mode=none` 时，只要求 23 个测试二进制用例全部通过。
 
 ### 建议排查顺序
 
-1. `integration/.logs/<run-id>.log` 查找首个 `[verify] FAIL` 或非零退出用例。
+1. `integration/cloud/.logs/<run-id>.log` 查找首个 `[verify] FAIL` 或非零退出用例。
 2. 进入对应用例目录：`log/<case>.log` → 子进程 `processes/*/log/*.log` →
    `polaris/backup/`。
 3. 监控 Push：`<run-id>-push/run.log` → `push.acceptance.log` →
@@ -553,70 +599,92 @@ integration/.logs/
 打包日志并排除敏感文件（retained env、`.cloud-state`、`.DS_Store`）：
 
 ```bash
-bash integration/pack-logs.sh --run-id cloud-verify-01
+bash integration/cloud/pack-logs.sh --run-id cloud-verify-01
 ```
 
-默认输出 `integration/dist/go-agent-naming-logs-<run-id>.tar.gz`，包含
-`integration/.retained/<run-id>/`、`integration/.logs/<run-id>.log`、
-`integration/.logs/<run-id>*/` 以及可选的 `--source` 目录。
+默认输出 `integration/cloud/dist/go-agent-naming-logs-<run-id>.tar.gz`，包含
+`integration/cloud/.retained/<run-id>/`、`integration/cloud/.logs/<run-id>.log`、
+`integration/cloud/.logs/<run-id>*/` 以及可选的 `--source` 目录。
 
 ## 清理与异常恢复
 
 ### 正常运行后的边界
 
-- 普通集成用例在 `t.Cleanup` 中反注册实例并删除自己的服务、MCP Contract 和
-  Skill；共享 namespace 保留。
+- 普通集成用例在 `t.Cleanup` 中反注册实例并删除自己的服务与 MCP Contract；
+  共享 Skill fixture 由 `run-e2e.sh` 退出时按归属清理，共享 namespace 保留。
+- `--retain` 运行期间测试进程阻塞在 `KEEP`、监控使用 `--keep-processes`，进程、
+  服务、实例、共享 Skill fixture 与监控资源全部保留；由 cleanup 显式清理。
 - 真实监控运行器自动停止本轮进程并删除 `gan-monitor-<run-id>-agent`、
   `gan-monitor-<run-id>-mcp` 及独占版本的 MCP Contract；namespace 保留。
-- `integration/.logs/`、`integration/.retained/`、`integration/dist/` 和解压后的
+- `integration/cloud/.logs/`、`integration/cloud/.retained/`、`integration/cloud/dist/` 和解压后的
   部署包目录不会自动删除。
 
 ### 普通集成资源清理
 
-正常测试会自动清理。仅在运行被强制中断或使用 `run_retained.sh` 后需要人工清理
-时使用 `integration/cleanup.sh`。该脚本按 run ID 处理 `gan-e2e-<run-id>-*`
-服务、对应 MCP Contract 和 Skill：
+正常测试会自动清理服务，共享 Skill 由 `run-e2e.sh` 自动清理。使用
+`run-e2e.sh --retain`、`run-retained.sh`，或运行
+被强制中断而留下资源时，使用 `integration/cloud/cleanup.sh`。带
+`--delete-services` 且不传 `--run-id` 时，会扫描 `integration/cloud/.logs` 与
+`integration/cloud/.retained` 下的所有记录；传 `--run-id` 时只处理该次运行：
 
 ```bash
-# 先预览
-bash integration/cleanup.sh \
-  --run-id <run-id> \
-  --delete-service \
+# 先预览所有已记录运行
+bash integration/cloud/cleanup.sh \
+  --delete-services \
   --dry-run \
   --polaris-server "$POLARIS_SERVER"
 
 # 确认后执行
-bash integration/cleanup.sh \
+bash integration/cloud/cleanup.sh \
+  --delete-services \
+  --force \
+  --polaris-server "$POLARIS_SERVER"
+
+# 只处理指定 run ID
+bash integration/cloud/cleanup.sh \
   --run-id <run-id> \
-  --delete-service \
+  --delete-services \
+  --dry-run \
+  --polaris-server "$POLARIS_SERVER"
+
+bash integration/cloud/cleanup.sh \
+  --run-id <run-id> \
+  --delete-services \
   --force \
   --polaris-server "$POLARIS_SERVER"
 ```
 
+该脚本会停止 manifest 中身份仍匹配的测试进程，调用监控 cleanup 停止监控进程
+并删除监控服务与 Contract，扫描 `fixtures.json` 清理共享 Skill，核对
+远端 Skill 的 `owner`、`run_id`、`fixture_id` 与 `activeVersion` 后再删除，
+最后按 run ID 删除 `gan-e2e-<run-id>-*` 服务和对应 Skill。任何归属不匹配都会
+拒绝删除并返回非零。
+
 仅停止 retained 进程、不访问 Console 时：
 
 ```bash
-bash integration/cleanup.sh --run-id inspect-01 --stop-processes
+bash integration/cloud/cleanup.sh --run-id inspect-01 --stop-processes
 ```
 
-`--stop-processes` 不能与 `--delete-service` 或 `--dry-run` 组合。retained 测试
+`--stop-processes` 不能与 `--delete-services` 或 `--dry-run` 组合。retained 测试
 进程收到 SIGTERM 后会执行正常的 `t.Cleanup`，通常会在优雅停止过程中删除本轮
 服务和实例。
 
 ### 监控资源清理
 
-`integration/cleanup.sh` 不处理 `gan-monitor-*` 资源。中断的 Push/Pull 运行或
-使用 `--keep-processes` 后，用监控脚本清理：
+`integration/cloud/cleanup.sh --delete-services` 会按运行目录自动调用监控 cleanup，
+停止进程并删除 `gan-monitor-*` 服务与 Contract。只运行独立监控包或需要单独
+清理监控运行时，也可以直接调用监控脚本：
 
 ```bash
-# verify_all.sh 调用后的运行目录位于 integration/.logs/<run-id>-push 或 -pull
+# run-e2e.sh 调用后的运行目录位于 integration/cloud/.logs/<run-id>-push 或 -pull
 bash integration/monitoring/cleanup.sh \
-  --log-dir "$PWD/integration/.logs" \
+  --log-dir "$PWD/integration/cloud/.logs" \
   --run-id <run-id>-push \
   --dry-run
 
 bash integration/monitoring/cleanup.sh \
-  --log-dir "$PWD/integration/.logs" \
+  --log-dir "$PWD/integration/cloud/.logs" \
   --run-id <run-id>-push
 ```
 
@@ -630,22 +698,22 @@ bash integration/monitoring/cleanup.sh \
 确认日志已回传并校验、远端资源已按要求清理后，可按具体运行目录删除：
 
 ```bash
-rm -rf integration/.logs/<run-id> integration/.logs/<run-id>-push
-rm -f integration/.logs/<run-id>.log
-rm -f integration/dist/go-agent-naming-logs-<run-id>.tar.gz
+rm -rf integration/cloud/.logs/<run-id> integration/cloud/.logs/<run-id>-push
+rm -f integration/cloud/.logs/<run-id>.log
+rm -f integration/cloud/dist/go-agent-naming-logs-<run-id>.tar.gz
 ```
 
 删除前确认目录名和归属，避免影响其他运行记录。retained 目录
-`integration/.retained/<run-id>/` 需在停止进程并确认不再需要现场后自行删除。
+`integration/cloud/.retained/<run-id>/` 需在停止进程并确认不再需要现场后自行删除。
 
 ## 相关文档
 
 - [integration README（中文）](README.zh_CN.md)
 - [integration README（English）](README.md)
-- [监控验证说明（中文）](monitoring/README.zh_CN.md)
-- [监控自动化测试说明](monitoring/test.zh_CN.md)
-- [a2a 用例说明](a2a/test.zh_CN.md)
-- [mcp 用例说明](mcp/test.zh_CN.md)
-- [skill 用例说明](skill/test.zh_CN.md)
-- [a2a-agentcard 用例说明](a2a-agentcard/test.zh_CN.md)
-- [a2a-v0 用例说明](a2a-v0/test.zh_CN.md)
+- [监控验证说明（中文）](../monitoring/README.zh_CN.md)
+- [监控自动化测试说明](../monitoring/test.zh_CN.md)
+- [a2a 用例说明](../a2a/test.zh_CN.md)
+- [mcp 用例说明](../mcp/test.zh_CN.md)
+- [skill 用例说明](../skill/test.zh_CN.md)
+- [a2a-agentcard 用例说明](../a2a-agentcard/test.zh_CN.md)
+- [a2a-v0 用例说明](../a2a-v0/test.zh_CN.md)

@@ -3,7 +3,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+REPO_ROOT="${ROOT_DIR}"
 RUN_ID="${POLARIS_E2E_RUN_ID:-}"
 SOURCE_DIR=""
 OUTPUT=""
@@ -11,18 +13,18 @@ TAR="${TAR:-tar}"
 
 usage() {
     cat <<'EOF'
-Usage: ./integration/pack-logs.sh [options]
+Usage: ./integration/cloud/pack-logs.sh [options]
 
 Options:
-  --run-id ID       Run ID used by verify_all.sh or run_retained.sh
+  --run-id ID       Run ID used by run-e2e.sh or run-retained.sh
   --source DIR      Additional absolute log directory to include
   --output FILE     Output .tar.gz path
   -h, --help        Show this help
 
 By default the archive includes:
-  integration/.retained/<run-id>/ logs and manifest
-  integration/.logs/<run-id>.log
-  integration/.logs/<run-id>*/ per-process log and polaris directories
+  integration/cloud/.retained/<run-id>/ logs and manifest
+  integration/cloud/.logs/<run-id>.log
+  integration/cloud/.logs/<run-id>*/ per-process logs, fixtures and polaris directories
 Secret files such as retained env files and .cloud-state are excluded.
 EOF
 }
@@ -60,7 +62,7 @@ if [[ -n "${SOURCE_DIR}" ]]; then
     [[ "${SOURCE_DIR}" == /* ]] || die "--source must be absolute"
     [[ -d "${SOURCE_DIR}" ]] || die "source directory not found: ${SOURCE_DIR}"
 fi
-[[ -n "${OUTPUT}" ]] || OUTPUT="${SCRIPT_DIR}/dist/go-agent-naming-logs-${RUN_ID}.tar.gz"
+[[ -n "${OUTPUT}" ]] || OUTPUT="${CLOUD_DIR}/dist/go-agent-naming-logs-${RUN_ID}.tar.gz"
 output_dir="$(dirname "${OUTPUT}")"
 mkdir -p "${output_dir}"
 output_dir="$(cd "${output_dir}" && pwd)"
@@ -78,7 +80,8 @@ trap cleanup EXIT
 mkdir -p "${stage}/logs"
 found=false
 
-retained="${SCRIPT_DIR}/.retained/${RUN_ID}"
+retained_root="${POLARIS_E2E_RETAINED_DIR:-${CLOUD_DIR}/.retained}"
+retained="${retained_root}/${RUN_ID}"
 if [[ -d "${retained}" ]]; then
     mkdir -p "${stage}/logs/retained-${RUN_ID}"
     while IFS= read -r -d '' file; do
@@ -90,7 +93,8 @@ if [[ -d "${retained}" ]]; then
     found=true
 fi
 
-for candidate in "${SCRIPT_DIR}/.logs/${RUN_ID}.log" "${SCRIPT_DIR}/.logs/${RUN_ID}"*; do
+log_root="${POLARIS_E2E_LOG_DIR:-${CLOUD_DIR}/.logs}"
+for candidate in "${log_root}/${RUN_ID}.log" "${log_root}/${RUN_ID}"*; do
     [[ -e "${candidate}" ]] || continue
     if [[ -f "${candidate}" ]]; then
         is_sensitive_path "$(basename "${candidate}")" && continue

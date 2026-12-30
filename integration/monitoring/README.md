@@ -264,12 +264,12 @@ For each real example call:
 | Bundle | Build command | Output | Entrypoint | What it verifies |
 | --- | --- | --- | --- | --- |
 | Monitoring bundle | `./integration/monitoring/build-materials.sh --target linux/amd64` | `integration/monitoring/.build/dist/go-agent-naming-monitoring-linux-amd64.zip` | `run-local-pull.sh`, `run-cloud-push.sh` | Pull metric content against real Polaris; whether a real gateway accepts v2 batches |
-| Repository integration bundle | `./integration/build-materials.sh --target=linux/amd64`, or `make -C integration package TARGET=linux/amd64` | `integration/dist/go-agent-naming-integration-linux-amd64-bin-<YYYYMMDD-HHMMSS>.zip` | `integration/verify_all.sh` | Suites against real Polaris, `monitoring.test` regression, and real monitoring verification (Push by default; Pull/none optional) |
+| Repository integration bundle | `./integration/cloud/build-package.sh --target=linux/amd64`, or `make -C integration package TARGET=linux/amd64` | `integration/cloud/dist/go-agent-naming-integration-linux-amd64-bin-<YYYYMMDD-HHMMSS>.zip` | `integration/cloud/run-e2e.sh` | Suites against real Polaris, `monitoring.test` regression, and real monitoring verification (Push by default; Pull/none optional) |
 
 The integration bundle carries the test binaries, monitoring binaries
 (`agent-provider`, `mcp-server`, `monitoring-caller`, `scenario-endpoints`,
 `scenario-caller`, `push-relay`), and AgentCard provider/client under
-`integration/bin/<os>-<arch>/`. `integration/verify_all.sh` runs the suites and
+`integration/bin/<os>-<arch>/`. `integration/cloud/run-e2e.sh` runs the suites and
 then real monitoring verification, defaulting to Push. Use
 `--monitoring-mode=pull` or `--monitoring-mode=none` to change that behavior;
 Push uses `--pushgateway-address`, then `POLARIS_PUSHGATEWAY_ADDRESS`, then
@@ -347,15 +347,15 @@ The cloud host does not need a Go toolchain.
 
    ```bash
    export POLARIS_SERVER=your-polaris-host
-   bash integration/verify_all.sh --run-id=cloud-verify-01
+   bash integration/cloud/run-e2e.sh
    ```
 
    Runs a2a, a2a-auto-discovery, mcp, skill, a2a-agentcard, a2a-v0, monitoring,
    and harness in order, then runs real monitoring verification
    (`run-cloud-push.sh` by default). The Polaris server must support Agent
    discovery. The runner checks the package target and writes the aggregate log
-   to `integration/.logs/<run-id>.log`. Monitoring invoked through
-   `verify_all.sh` uses `POLARIS_E2E_NAMESPACE` (default
+   to `integration/cloud/.logs/<run-id>.log`. Monitoring invoked through
+   `run-e2e.sh` uses `POLARIS_E2E_NAMESPACE` (default
    `go-agent-naming-e2e`) via `--namespace`, not the standalone monitoring
    default `go-agent-naming-examples`.
 
@@ -459,9 +459,9 @@ Monitoring bundle:
 Integration bundle:
 
 ```bash
-bash integration/pack-logs.sh --run-id cloud-verify-01
-bash integration/cleanup.sh --run-id cloud-verify-01 \
-  --delete-service --force --polaris-server "$POLARIS_SERVER"
+bash integration/cloud/pack-logs.sh --run-id <run-id>
+bash integration/cloud/cleanup.sh --run-id <run-id> \
+  --delete-services --force --polaris-server "$POLARIS_SERVER"
 ```
 
 Run records and service ownership are described in Service Names and Cleanup
@@ -477,7 +477,7 @@ gan-monitor-<run-id>-mcp
 ```
 
 When the monitoring scripts are run directly, the namespace defaults to
-`go-agent-naming-examples`. When invoked through `integration/verify_all.sh`,
+`go-agent-naming-examples`. When invoked through `integration/cloud/run-e2e.sh`,
 the runner passes `--namespace`, using `POLARIS_E2E_NAMESPACE` (default
 `go-agent-naming-e2e`), so monitoring shares the suite namespace. The run ID
 defaults to the current timestamp and can be set with `--run-id`.

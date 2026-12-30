@@ -125,10 +125,10 @@ func (a *EchoAgent) Run(
 // ScriptedSkillModel loads a Skill and records whether its body reached the
 // next model request.
 type ScriptedSkillModel struct {
-	SkillName string
-	Marker    string
-	Calls     atomic.Int64
-	SawMarker atomic.Bool
+	SkillName    string
+	ExpectedText string
+	Calls        atomic.Int64
+	SawBody      atomic.Bool
 
 	mu   sync.Mutex
 	step int
@@ -146,8 +146,8 @@ func (m *ScriptedSkillModel) GenerateContent(
 ) (<-chan *model.Response, error) {
 	if request != nil {
 		for _, message := range request.Messages {
-			if strings.Contains(message.Content, "POLARIS_SKILL_MARKER="+m.Marker) {
-				m.SawMarker.Store(true)
+			if m.ExpectedText != "" && strings.Contains(message.Content, m.ExpectedText) {
+				m.SawBody.Store(true)
 			}
 		}
 	}

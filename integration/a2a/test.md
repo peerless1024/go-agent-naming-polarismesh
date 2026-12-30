@@ -108,20 +108,20 @@ server must honor `SERVICES + SERVICE_TYPE_AI_AGENT`; an older server that
 returns microservice entries is classified as unsupported and the case fails
 without falling back.
 
-Use `integration/verify_auto_discovery.sh` to build and run only this case
+Use `integration/cloud/verify-auto-discovery.sh` to build and run only this case
 with the real SDK catalog. The script also works from the cloud package and
 does not require Go when `a2a-auto-discovery.test` is present.
 
-`integration/verify_all.sh` also runs this case from
+`integration/cloud/run-e2e.sh` also runs this case from
 `a2a-auto-discovery.test`. It skips the same case in `a2a.test`, so aggregate
 real-service verification exercises the SDK-backed catalog without running the
 raw gRPC catalog variant twice.
 
 The runner starts the test process in
-`integration/.logs/<run-id>-auto-discovery-run/`. Its stdout/stderr is written
+`integration/cloud/.logs/<run-id>-auto-discovery-run/`. Its stdout/stderr is written
 below `log/` together with the Polaris SDK logs, while persisted LocalCache
 data is written below `polaris/`. The aggregate runner log remains
-`integration/.logs/<run-id>-auto-discovery.log`.
+`integration/cloud/.logs/<run-id>-auto-discovery.log`.
 
 ### [case 2.1 search and invocation]
 
@@ -148,6 +148,27 @@ Expected: the hop-limited call returns `hop_limit_exceeded`; the lazy SubAgent
 revalidates and returns `echo|v1.0.0|hello`. The lazy run retries while the
 second provider's instance reaches the consumer cache.
 
+## Dynamic Skill Mount
+
+`TestDynamicSkillMountAfterRegistration` in
+[dynamic_skill_e2e_test.go](dynamic_skill_e2e_test.go) is the real
+`a2a/dynamic_skill` case:
+
+1. Create AI_AGENT service
+   `gan-e2e-<run-id>-a2a-dynamic-skill-agent` and reuse the shared Skill
+   prepared by `integration/cloud/fixtures.sh` or supplied externally.
+2. Start the Runtime in `SkillModeMounted` with no mount; `/skill-list` returns
+   `No skills`.
+3. After registration, mount the Skill through Console
+   `AgentAPI.MountSkills`; ownership lives in cloud `fixtures.json`, and the
+   test never creates or deletes a Skill.
+4. Without restarting the Runtime, periodic refresh makes `/skill-list` and
+   `/skill <name>` return the name and published body while instance ID, host,
+   registration port, and business port remain unchanged.
+
+This covers the same real mount semantics as LangGraph/AgentScope
+`a2a/dynamic_skill`.
+
 ## Verification
 
 The test asserts:
@@ -164,18 +185,22 @@ The test asserts:
 ## Cleanup
 
 The provider is deregistered and the AI_AGENT service is deleted in
-`t.Cleanup`. The shared namespace is retained.
+`t.Cleanup`. The shared Skill fixture is cleaned by cloud `run-e2e.sh` or
+`cleanup.sh --delete-services`; the shared namespace is retained. With
+`--retain`, processes, services, and the shared Skill remain until explicit
+cleanup.
 
 ## Run
 
 ```bash
 make -C integration build
 POLARIS_SERVER=your-polaris-host \
+  POLARIS_SKILL_NAME=<shared-skill-name> \
+  POLARIS_SKILL_VERSION=<active-version> \
   "integration/bin/$(go env GOOS)-$(go env GOARCH)/a2a.test" \
   -test.count=1 -test.v -test.timeout=10m
 
 # Real polaris-go AgentDiscoveryAPI:
-bash integration/verify_auto_discovery.sh \
-  --server=your-polaris-host \
-  --run-id=local-auto-discovery-01
+bash integration/cloud/verify-auto-discovery.sh \
+  --server=your-polaris-host
 ```

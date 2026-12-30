@@ -24,6 +24,7 @@ help:
 		'  make -C integration package [TARGET=linux/amd64]' \
 		'  make -C integration verify [TARGET=linux/amd64] POLARIS_SERVER=host' \
 		'  make -C integration verify-auto-discovery [TARGET=linux/amd64] POLARIS_SERVER=host' \
+		'  make -C integration verify-retained [TARGET=linux/amd64] POLARIS_SERVER=host' \
 		'  make -C integration clean'
 
 .PHONY: build
@@ -75,16 +76,21 @@ build-auto-discovery:
 
 .PHONY: package
 package:
-	./build-materials.sh --target="$(TARGET)"
+	./cloud/build-package.sh --target="$(TARGET)"
 
 .PHONY: verify
 verify: build
-	POLARIS_SERVER="$(POLARIS_SERVER)" ./verify_all.sh --bin-dir="$(BIN_DIR)"
+	POLARIS_SERVER="$(POLARIS_SERVER)" ./cloud/run-e2e.sh --bin-dir="$(BIN_DIR)"
 
 .PHONY: verify-auto-discovery
 verify-auto-discovery: build-auto-discovery
-	POLARIS_SERVER="$(POLARIS_SERVER)" ./verify_auto_discovery.sh \
+	POLARIS_SERVER="$(POLARIS_SERVER)" ./cloud/verify-auto-discovery.sh \
 		--bin-dir="$(BIN_DIR)" --no-build
+
+.PHONY: verify-retained
+verify-retained: build
+	POLARIS_SERVER="$(POLARIS_SERVER)" ./cloud/run-retained.sh \
+		--bin-dir="$(BIN_DIR)" --retain
 
 .PHONY: clean-bin
 clean-bin:
@@ -92,4 +98,4 @@ clean-bin:
 
 .PHONY: clean
 clean: clean-bin
-	rm -rf "$(CURDIR)/dist"
+	rm -rf "$(CURDIR)/cloud/dist" "$(CURDIR)/dist"

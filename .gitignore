@@ -60,3 +60,5 @@ go-naming-polarismesh/
 /integration/.retained/
 /integration/dist/
 /integration/bin/
+/integration/cloud/.retained/
+/integration/cloud/dist/

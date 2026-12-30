@@ -11,6 +11,7 @@
 package harness
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -22,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,7 +41,6 @@ const (
 	owner       = "trpc-agent-naming-polarismesh-e2e"
 	ownerKey    = "examples.owner"
 	runIDKey    = "examples.run.id"
-	skillType   = "skill"
 	caseRootEnv = "POLARIS_E2E_CASE_ROOT"
 )
 
@@ -276,150 +277,81 @@ func (c *Config) ReadConsoleData(ctx context.Context, path string, query url.Val
 	return nil
 }
 
-// CreatePublishedSkill creates and publishes a multi-file Skill, then returns
-// an SDK connection verified against a Skill data-plane instance that can read
-// and download it. The caller owns and must destroy the returned SDK context.
-func (c *Config) CreatePublishedSkill(name, version, marker string) (api.SDKContext, error) {
-	var verifiedSDK api.SDKContext
-	if err := c.createPublishedSkill(name, version, marker, &verifiedSDK); err != nil {
-		return nil, err
-	}
-	if verifiedSDK == nil {
-		return nil, errors.New("verified Skill SDK is nil")
-	}
-	return verifiedSDK, nil
+// SharedSkill is the published Skill fixture reused by real integration cases.
+type SharedSkill struct {
+	Name    string
+	Version string
+	Content string
+	Marker  string
 }
 
-func (c *Config) createPublishedSkill(
-	name, version, marker string,
-	verifiedSDK *api.SDKContext,
-) error {
-	payload := map[string]any{
-		"namespace":   c.Namespace,
-		"name":        name,
-		"version":     version,
-		"description": "Polaris integration Skill",
-		"scope":       "PRIVATE",
-		"author":      owner,
-		"tags":        []string{"trpc-agent-go", skillType},
-		"ext": map[string]string{
-			ownerKey: owner,
-			runIDKey: c.RunID,
-		},
-		"files": []map[string]any{
-			{
-				"path":        "SKILL.md",
-				"contentType": "text",
-				"content": []byte(fmt.Sprintf(`---
-name: %s
-description: Integration Skill published to Polaris
----
+// ProbeText returns a distinctive part of the Skill body that should appear
+// in the model request after skill_load.
+func (s SharedSkill) ProbeText() string {
+	if s.Marker != "" {
+		return "POLARIS_SKILL_MARKER=" + s.Marker
+	}
+	if index := strings.Index(s.Content, "POLARIS_SKILL_MARKER="); index >= 0 {
+		line := s.Content[index:]
+		if newline := strings.IndexByte(line, '\n'); newline >= 0 {
+			line = line[:newline]
+		}
+		return strings.TrimSpace(line)
+	}
+	body := s.Content
+	if strings.HasPrefix(strings.TrimSpace(body), "---") {
+		lines := strings.Split(body, "\n")
+		started := false
+		end := 0
+		for index, line := range lines {
+			if strings.TrimSpace(line) != "---" {
+				continue
+			}
+			if !started {
+				started = true
+				continue
+			}
+			end = index + 1
+			break
+		}
+		if end > 0 && end < len(lines) {
+			body = strings.Join(lines[end:], "\n")
+		}
+	}
+	best := ""
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if len(line) > len(best) {
+			best = line
+		}
+	}
+	if best != "" {
+		return best
+	}
+	if trimmed := strings.TrimSpace(body); trimmed != "" {
+		return trimmed
+	}
+	return s.Name
+}
 
-# Integration Skill
-
-When asked for the integration mark, answer exactly:
-
-POLARIS_SKILL_MARKER=%s
-`, name, marker)),
-			},
-			{
-				"path":        "references/data.md",
-				"contentType": "text",
-				"content":     []byte("reference file from the real Polaris Skill package\n"),
-			},
-		},
+// ConnectSharedSkill resolves the shared Skill configured by cloud fixtures
+// and returns an SDK connection that can read and download it. It never
+// creates or deletes the Skill.
+func (c *Config) ConnectSharedSkill() (api.SDKContext, SharedSkill, error) {
+	name := strings.TrimSpace(os.Getenv("POLARIS_SKILL_NAME"))
+	version := strings.TrimSpace(os.Getenv("POLARIS_SKILL_VERSION"))
+	if name == "" || version == "" {
+		return nil, SharedSkill{}, errors.New(
+			"shared Skill fixture is not configured: set POLARIS_SKILL_NAME and POLARIS_SKILL_VERSION",
+		)
 	}
-	query := url.Values{"namespace": {c.Namespace}, "name": {name}, "version": {version}}
-	existing, err := c.consoleJSON(
-		context.Background(),
-		http.MethodGet,
-		"/skill/v1/skills?"+query.Encode(),
-		nil,
-	)
-	if err != nil {
-		return err
-	}
-	alreadyPublished := false
-	switch existing.Code {
-	case 200000:
-		if err := c.validateSkillOwnership(existing, name); err != nil {
-			return err
-		}
-		alreadyPublished = skillVersionActive(existing, version)
-	case 400202:
-		response, err := c.consoleJSON(context.Background(), http.MethodPost, "/skill/v1/skills", payload)
-		if err != nil {
-			return err
-		}
-		if response.Code != 200000 && response.Code != 400201 {
-			// A concurrent or previous attempt may have inserted the same
-			// namespace/name/version after the preflight query.
-			owned, queryErr := c.consoleJSON(
-				context.Background(),
-				http.MethodGet,
-				"/skill/v1/skills?"+query.Encode(),
-				nil,
-			)
-			if queryErr != nil || owned.Code != 200000 {
-				return fmt.Errorf("create Skill code=%d info=%s", response.Code, response.Info)
-			}
-			if err := c.validateSkillOwnership(owned, name); err != nil {
-				return err
-			}
-			alreadyPublished = skillVersionActive(owned, version)
-		}
-	default:
-		return fmt.Errorf("query existing Skill code=%d info=%s", existing.Code, existing.Info)
-	}
-	if err := Eventually(context.Background(), c.RequestTimeout, 200*time.Millisecond, func() error {
-		item, err := c.consoleJSON(context.Background(), http.MethodGet, "/skill/v1/skills?"+query.Encode(), nil)
-		if err != nil {
-			return err
-		}
-		if item.Code == 400202 {
-			return errors.New("skill version is not visible yet")
-		}
-		if item.Code != 200000 {
-			return fmt.Errorf("query created Skill code=%d info=%s", item.Code, item.Info)
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("wait for created Skill: %w", err)
-	}
-	if !alreadyPublished {
-		// Older Polaris servers update the Skill cache with second-granularity
-		// mtime and use "mtime > last". Publishing in the same second as create
-		// can leave the cache permanently on the draft state.
-		time.Sleep(time.Until(skillPublishNotBefore(time.Now())))
-		response, err := c.consoleJSON(context.Background(), http.MethodPut, "/skill/v1/skills/publish", map[string]string{
-			"namespace": c.Namespace,
-			"name":      name,
-			"version":   version,
-			"comment":   "integration test",
-		})
-		if err != nil {
-			return err
-		}
-		if response.Code != 200000 && response.Code != 200002 {
-			current, queryErr := c.consoleJSON(
-				context.Background(),
-				http.MethodGet,
-				"/skill/v1/skills?"+query.Encode(),
-				nil,
-			)
-			if queryErr != nil || current.Code != 200000 ||
-				!skillVersionActive(current, version) {
-				return fmt.Errorf("publish Skill code=%d info=%s", response.Code, response.Info)
-			}
-			if err := c.validateSkillOwnership(current, name); err != nil {
-				return err
-			}
-		}
-	}
-	return Eventually(context.Background(), c.RequestTimeout, 250*time.Millisecond, func() error {
-		// A load-balanced Skill endpoint can expose replicas with different
-		// cache freshness. Keep only the SDK that can read and download the
-		// published package, then reuse it for the Runtime under test.
+	marker := strings.TrimSpace(os.Getenv("POLARIS_SKILL_MARKER"))
+	var verified api.SDKContext
+	var shared SharedSkill
+	err := Eventually(context.Background(), c.RequestTimeout, 250*time.Millisecond, func() error {
 		sdk, err := c.SDK(true)
 		if err != nil {
 			return err
@@ -436,7 +368,7 @@ POLARIS_SKILL_MARKER=%s
 		}
 		if resource == nil || resource.Name != name || resource.Namespace != c.Namespace {
 			sdk.Destroy()
-			return errors.New("skill identity is not visible")
+			return fmt.Errorf("shared Skill %s/%s identity is not visible", c.Namespace, name)
 		}
 		pkg, err := skills.DownloadSkill(&api.SkillDownloadRequest{SkillDownloadRequest: model.SkillDownloadRequest{
 			Namespace: c.Namespace,
@@ -450,60 +382,56 @@ POLARIS_SKILL_MARKER=%s
 		}
 		if pkg == nil || len(pkg.Content) == 0 {
 			sdk.Destroy()
-			return errors.New("skill ZIP is not visible")
+			return errors.New("shared Skill ZIP is not visible")
 		}
-		*verifiedSDK = sdk
+		content := resource.Content
+		if packaged, zipErr := skillContentFromPackage(pkg.Content); zipErr == nil && packaged != "" {
+			content = packaged
+		}
+		if strings.TrimSpace(content) == "" {
+			sdk.Destroy()
+			return errors.New("shared Skill SKILL.md content is empty")
+		}
+		verified = sdk
+		shared = SharedSkill{Name: name, Version: version, Content: content, Marker: marker}
 		return nil
 	})
-}
-
-func skillPublishNotBefore(now time.Time) time.Time {
-	return now.Truncate(time.Second).Add(time.Second + 200*time.Millisecond)
-}
-
-func (c *Config) validateSkillOwnership(response *consoleResponse, name string) error {
-	if response == nil || response.Resource == nil {
-		return errors.New("existing Skill resource is missing")
-	}
-	resource := response.Resource
-	if resource.Name != name || resource.Namespace != c.Namespace {
-		return fmt.Errorf(
-			"existing Skill identity is %s/%s, want %s/%s",
-			resource.Namespace, resource.Name, c.Namespace, name,
-		)
-	}
-	if resource.Ext[ownerKey] != owner || resource.Ext[runIDKey] != c.RunID {
-		return fmt.Errorf(
-			"existing Skill %s/%s is not owned by this run",
-			c.Namespace, name,
-		)
-	}
-	return nil
-}
-
-func skillVersionActive(response *consoleResponse, version string) bool {
-	return response != nil &&
-		response.Resource != nil &&
-		response.Resource.VersionInfo != nil &&
-		response.Resource.VersionInfo.ActiveVersion == version
-}
-
-// DeleteSkill removes every version of a Skill owned by this run.
-func (c *Config) DeleteSkill(name string) error {
-	query := url.Values{"namespace": {c.Namespace}, "name": {name}}
-	response, err := c.consoleJSON(
-		context.Background(),
-		http.MethodDelete,
-		"/skill/v1/skills?"+query.Encode(),
-		nil,
-	)
 	if err != nil {
-		return err
+		if verified != nil {
+			verified.Destroy()
+		}
+		return nil, SharedSkill{}, err
 	}
-	if response.Code != 200000 && response.Code != 400202 {
-		return fmt.Errorf("delete Skill code=%d info=%s", response.Code, response.Info)
+	if verified == nil {
+		return nil, SharedSkill{}, errors.New("verified shared Skill SDK is nil")
 	}
-	return nil
+	return verified, shared, nil
+}
+
+func skillContentFromPackage(data []byte) (string, error) {
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", err
+	}
+	for _, file := range reader.File {
+		if !strings.EqualFold(path.Base(file.Name), "SKILL.md") {
+			continue
+		}
+		handle, err := file.Open()
+		if err != nil {
+			return "", err
+		}
+		raw, readErr := io.ReadAll(handle)
+		closeErr := handle.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		return string(raw), nil
+	}
+	return "", errors.New("SKILL.md is missing from shared Skill package")
 }
 
 func (c *Config) ensureNamespace(ctx context.Context) error {
@@ -519,22 +447,10 @@ func (c *Config) ensureNamespace(ctx context.Context) error {
 	return nil
 }
 
-type skillResource struct {
-	Name        string            `json:"name"`
-	Namespace   string            `json:"namespace"`
-	Ext         map[string]string `json:"ext"`
-	VersionInfo *skillVersionInfo `json:"versionInfo"`
-}
-
-type skillVersionInfo struct {
-	ActiveVersion string `json:"activeVersion"`
-}
-
 type consoleResponse struct {
-	Code     uint32          `json:"code"`
-	Info     string          `json:"info"`
-	Resource *skillResource  `json:"resource"`
-	Data     json.RawMessage `json:"data"`
+	Code uint32          `json:"code"`
+	Info string          `json:"info"`
+	Data json.RawMessage `json:"data"`
 }
 
 func (c *Config) consoleJSON(

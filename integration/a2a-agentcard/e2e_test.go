@@ -33,6 +33,13 @@ import (
 
 	"github.com/polarismesh/polaris-go/api"
 	"github.com/polarismesh/polaris-go/pkg/model"
+	a2aprotocolserver "trpc.group/trpc-go/trpc-a2a-go/v2/server"
+	"trpc.group/trpc-go/trpc-agent-go/agent"
+	"trpc.group/trpc-go/trpc-agent-go/runner"
+	agentskill "trpc.group/trpc-go/trpc-agent-go/skill"
+	adapteragent "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agent"
+	adapteragentapi "trpc.group/trpc-go/trpc-agent-naming-polarismesh/agentapi"
+	adapterconfig "trpc.group/trpc-go/trpc-agent-naming-polarismesh/config"
 	"trpc.group/trpc-go/trpc-agent-naming-polarismesh/integration/internal/harness"
 )
 
@@ -359,6 +366,203 @@ func TestAgentCardMultiProtocolProvider(t *testing.T) {
 		}
 		harness.KeepIfRequested(t)
 	})
+}
+
+func TestAgentCardMountedSkill(t *testing.T) {
+	cfg := harness.Load(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	service := cfg.Unique("agentcard-skill")
+	sdk, sharedSkill, err := cfg.ConnectSharedSkill()
+	if err != nil {
+		t.Fatalf("connect shared Skill: %v", err)
+	}
+	t.Cleanup(sdk.Destroy)
+	skillName := sharedSkill.Name
+	skillVersion := sharedSkill.Version
+	if err := cfg.EnsureService(service, model.ServiceTypeAIAgent); err != nil {
+		t.Fatalf("ensure AI_AGENT service: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cfg.DeleteService(service, model.ServiceTypeAIAgent); err != nil {
+			t.Logf("delete service %s: %v", service, err)
+		}
+	})
+
+	admin := adapteragentapi.NewByContext(
+		sdk,
+		adapteragentapi.WithConsole([]string{cfg.ConsoleAddress()}, cfg.ConsoleToken, cfg.RequestTimeout),
+	)
+	t.Cleanup(admin.Destroy)
+	skillRef := adapterconfig.SkillRef{Namespace: cfg.Namespace, Name: skillName, Version: skillVersion}
+	if _, err := admin.MountSkills(&adapteragentapi.MountSkillsRequest{
+		MountAgentSkillsRequest: adapteragentapi.MountAgentSkillsRequest{
+			Namespace: cfg.Namespace,
+			Service:   service,
+			Skills: []model.AgentSkill{{
+				ID:      skillRef.ID(),
+				Name:    skillName,
+				Version: skillVersion,
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("mount Skill to AgentCard service: %v", err)
+	}
+
+	host := cfg.LocalHost(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	port := listener.Addr().(*net.TCPAddr).Port
+
+	providerConfig := adapterconfig.DefaultConfig()
+	providerConfig.Namespace = cfg.Namespace
+	providerConfig.ServiceName = service
+	providerConfig.AgentName = service
+	providerConfig.AgentVersion = "v1.0.0"
+	providerConfig.AdvertiseHost = host
+	providerConfig.AdvertisePort = port
+	providerConfig.A2APath = "/a2a"
+	providerConfig.Streaming = true
+	providerConfig.SkillMode = adapterconfig.SkillModeMounted
+	providerConfig.SkillCacheDir = t.TempDir()
+	providerConfig.SkillListRefresh = 200 * time.Millisecond
+	providerConfig.PolarisRequestTimeout = cfg.RequestTimeout
+
+	runtime, err := adapteragent.New(
+		adapteragent.WithConfig(providerConfig),
+		adapteragent.WithSDKContext(sdk),
+		adapteragent.WithAgentAPI(admin),
+	)
+	if err != nil {
+		t.Fatalf("create provider Runtime: %v", err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	if err := runtime.Prepare(ctx); err != nil {
+		t.Fatalf("prepare provider Runtime: %v", err)
+	}
+	repository, err := runtime.SkillRepository()
+	if err != nil || repository == nil {
+		t.Fatalf("Skill repository unavailable: repo=%v err=%v", repository, err)
+	}
+	if summaries := repository.Summaries(); len(summaries) != 1 || summaries[0].Name != skillName {
+		t.Fatalf("mounted Skill repository=%+v, want [%s]", summaries, skillName)
+	}
+
+	card, err := runtime.AgentCard()
+	if err != nil {
+		t.Fatalf("read generated AgentCard: %v", err)
+	}
+	skillDescription := "Mounted Polaris Skill exposed through AgentCard"
+	card.Skills = append(card.Skills, a2aprotocolserver.AgentSkill{
+		ID:          skillName,
+		Name:        skillName,
+		Description: &skillDescription,
+		Tags:        []string{"polaris", "skill"},
+	})
+	if err := runtime.UpdateAgentCard(ctx, card); err != nil {
+		t.Fatalf("update AgentCard with mounted Skill: %v", err)
+	}
+
+	localAgent := &harness.SkillCommandAgent{
+		Name: service,
+		Repository: func() agentskill.Repository {
+			repo, err := runtime.SkillRepository()
+			if err != nil {
+				return nil
+			}
+			return repo
+		},
+	}
+	localRunner := runner.NewRunner(service, localAgent)
+	t.Cleanup(func() { _ = localRunner.Close() })
+	harness.StartA2A(t, runtime, localRunner, listener)
+
+	snapshot, err := runtime.RegistrationSnapshot()
+	if err != nil {
+		t.Fatalf("read registration snapshot: %v", err)
+	}
+	harness.RegisterProvider(
+		t, sdk, cfg.Namespace, service, "v1.0.0",
+		host, snapshot.RegistrationPort, snapshot.TTL,
+	)
+	consumer := api.NewConsumerAPIByContext(sdk)
+	instances := waitHealthyInstances(t, cfg, consumer, service, 1)
+	rawCard := instances[0].GetMetadata()[model.MetadataKeyAIAgentCard]
+	var liveCard multiProtocolCard
+	if err := json.Unmarshal([]byte(rawCard), &liveCard); err != nil {
+		t.Fatalf("decode live AgentCard: %v\n%s", err, rawCard)
+	}
+	if len(liveCard.Skills) != 1 || liveCard.Skills[0].ID != skillName {
+		t.Fatalf("live AgentCard Skills=%+v, want [%s]", liveCard.Skills, skillName)
+	}
+
+	consumerConfig := adapterconfig.DefaultConfig()
+	consumerConfig.Namespace = cfg.Namespace
+	consumerConfig.ServiceName = service
+	consumerConfig.AgentName = service
+	consumerConfig.RegistryEnabled = false
+	consumerConfig.DiscoveryEnabled = true
+	consumerConfig.PolarisRequestTimeout = cfg.RequestTimeout
+	consumerRuntime, err := adapteragent.New(
+		adapteragent.WithConfig(consumerConfig),
+		adapteragent.WithSDKContext(sdk),
+	)
+	if err != nil {
+		t.Fatalf("create consumer Runtime: %v", err)
+	}
+	t.Cleanup(func() { _ = consumerRuntime.Close(context.Background()) })
+	if err := consumerRuntime.Prepare(ctx); err != nil {
+		t.Fatalf("prepare consumer Runtime: %v", err)
+	}
+	var remoteAgent agent.Agent
+	err = harness.Eventually(ctx, cfg.RequestTimeout, 250*time.Millisecond, func() error {
+		created, err := consumerRuntime.NewRemoteAgentWithBinding(
+			ctx, "agentcard-skill-e2e-caller", "JSONRPC",
+			harness.ClientFactory(cfg.RequestTimeout, false),
+		)
+		if err != nil {
+			return err
+		}
+		remoteAgent = created
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("discover AgentCard Skill Agent: %v", err)
+	}
+
+	var listing string
+	err = harness.Eventually(ctx, cfg.RequestTimeout, 250*time.Millisecond, func() error {
+		text, _, err := harness.Invoke(ctx, remoteAgent, "/skill-list")
+		if err != nil {
+			return err
+		}
+		if text != skillName {
+			return fmt.Errorf("/skill-list=%q, want %q", text, skillName)
+		}
+		listing = text
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("invoke AgentCard Skill /skill-list: %v", err)
+	}
+	bodyReply, _, err := harness.Invoke(ctx, remoteAgent, "/skill "+skillName)
+	if err != nil {
+		t.Fatalf("invoke AgentCard Skill /skill %s: %v", skillName, err)
+	}
+	if !strings.HasPrefix(bodyReply, skillName+"\n\n") {
+		t.Fatalf("AgentCard Skill reply=%q, want name prefix %q",
+			bodyReply, skillName+"\n\n")
+	}
+	if probe := sharedSkill.ProbeText(); probe != "" && !strings.Contains(bodyReply, probe) {
+		t.Fatalf("AgentCard Skill reply=%q, want shared Skill body probe %q",
+			bodyReply, probe)
+	}
+	t.Logf("AgentCard advertises and serves mounted Skill %s: /skill-list=%q", skillName, listing)
+	harness.KeepIfRequested(t)
 }
 
 type clientOutput struct {

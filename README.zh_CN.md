@@ -517,22 +517,25 @@ Discovery、Console、Skill 端口默认分别为 8091、8090、8094。测试使
 
 ```bash
 export POLARIS_SERVER=your-polaris-host
-bash integration/verify_all.sh
+bash integration/cloud/run-e2e.sh
 ```
 
-`verify_all.sh` 先运行套件，再执行真实监控验证：默认以 Push 模式推送到
+`run-e2e.sh` 先运行套件，再执行真实监控验证：默认以 Push 模式推送到
 `http://$POLARIS_SERVER:9091`；`--monitoring-mode=pull` 改为 Pull 指标内容验证，
 `--monitoring-mode=none` 跳过监控；网关不在默认地址时使用
 `--pushgateway-address`。
 
-每个测试创建带 run ID 的服务和 Skill，并在 `t.Cleanup` 中只反注册、删除
-自己创建的资源；共享 namespace 保留。套件说明和环境变量见
-[集成测试说明](integration/README.zh_CN.md)。
+每个测试创建带 run ID 的独占服务，并在 `t.Cleanup` 中只反注册、删除自己的
+服务；所有 Skill 用例复用云端 `integration/cloud/fixtures.sh` 准备的一份共享
+Skill，不再逐用例创建发布。共享 namespace 保留。套件说明和环境变量见
+[集成测试说明](integration/README.zh_CN.md)，云部署脚本与说明统一位于
+[`integration/cloud/`](integration/cloud/README.zh_CN.md)。
 
-测试进程被中断时，可用 [`integration/cleanup.sh`](integration/cleanup.sh)
+测试进程被中断时，可用 [`integration/cloud/cleanup.sh`](integration/cloud/cleanup.sh)
 按 run ID 清理资源。
 
-同一套 integration 代码可通过 `integration/build-materials.sh` 生成云测试包；
+同一套 integration 代码可通过 `integration/cloud/build-package.sh` 生成云测试包，
+云端脚本、fixture、打包和清理物料均集中在 `integration/cloud/`；
 `make -C integration package TARGET=linux/amd64` 会先构建全部测试和 example
 二进制再打包，云端无需安装 Go。上传、执行和清理由云环境负责，token 不进入
 部署包。
